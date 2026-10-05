@@ -1,0 +1,95 @@
+[project]
+name = "geoportal"
+version = "1.0.0"
+description = "Geoportal de aguajales — backend (monolito modular, DDD) con búsqueda semántica sobre el reporte PDF"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "python-multipart>=0.0.20",
+    "pydantic-settings>=2.6",
+    "psycopg[binary,pool]>=3.2",
+    "pgvector>=0.3",
+    "alembic>=1.14",
+    "sqlalchemy>=2.0",
+    "httpx>=0.28",
+    "pdfplumber>=0.11.4",
+    "rasterio>=1.4",
+    "pyproj>=3.6",
+    "pillow>=11.0",
+    "shapely>=2.0",
+    "defusedxml>=0.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "import-linter>=2.1"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"geoportal.contextos.territorio.infrastructure" = ["datos/*.geojson.gz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "db: necesita PostgreSQL (se omite si no está disponible)",
+    "ollama: necesita Ollama (se omite si no responde)",
+]
+
+# -----------------------------------------------------------------------------
+#  Reglas de arquitectura (equivalente a ReglasDeArquitecturaTest de ArchUnit).
+#  `lint-imports` falla si una capa importa hacia fuera.
+# -----------------------------------------------------------------------------
+[tool.importlinter]
+root_package = "geoportal"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "El dominio no depende de frameworks ni de infraestructura"
+type = "forbidden"
+source_modules = [
+    "geoportal.compartido.domain",
+    "geoportal.contextos.catalogo.domain",
+    "geoportal.contextos.analisis.domain",
+    "geoportal.contextos.cargas.domain",
+    "geoportal.contextos.proyectos.domain",
+    "geoportal.contextos.reportes.domain",
+    "geoportal.contextos.territorio.domain",
+    "geoportal.contextos.conocimiento.domain",
+]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL"]
+
+[[tool.importlinter.contracts]]
+name = "La aplicación no depende de frameworks"
+type = "forbidden"
+source_modules = [
+    "geoportal.contextos.catalogo.application",
+    "geoportal.contextos.analisis.application",
+    "geoportal.contextos.cargas.application",
+    "geoportal.contextos.proyectos.application",
+    "geoportal.contextos.reportes.application",
+    "geoportal.contextos.conocimiento.application",
+]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL"]
+
+[[tool.importlinter.contracts]]
+name = "Capas de cada contexto: interfaces > infrastructure > application > domain"
+type = "layers"
+containers = [
+    "geoportal.contextos.catalogo",
+    "geoportal.contextos.analisis",
+    "geoportal.contextos.cargas",
+    "geoportal.contextos.proyectos",
+    "geoportal.contextos.reportes",
+    "geoportal.contextos.territorio",
+    "geoportal.contextos.conocimiento",
+]
+# Entre paréntesis: capas opcionales (territorio no tiene casos de uso propios).
+layers = ["(interfaces)", "(infrastructure)", "(application)", "(domain)"]
+exhaustive = false

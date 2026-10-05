@@ -1,0 +1,45 @@
+# =============================================================================
+#  Entorno de DESARROLLO — base de datos del backend Python.
+#
+#  Topología de desarrollo:
+#    · PostgreSQL + PostGIS + pgvector -> Docker, aquí (pao-db, puerto 5435)
+#    · GeoServer                       -> Docker, contenedor existente en :8080
+#    · Ollama (gemma4:e2b + embeddinggemma) -> Docker, contenedor existente en :11434
+#    · Backend FastAPI                 -> en el host (uvicorn, puerto 8000)
+#    · Frontend Angular                -> en el host (npm start, puerto 4200)
+#
+#  Puerto 5435: 5432/5433 los ocupan otros PostgreSQL del equipo y 5434 la base
+#  del sistema Java (aguajales-db-dev), que sigue intacta.
+#
+#  Uso:
+#    docker compose -f docker-compose.dev.yml up -d --build
+#
+#  `name: pao` es OBLIGATORIO: sin él, Compose toma el nombre de la carpeta
+#  («backend»), el mismo que el del proyecto Java, y al levantar este archivo
+#  recrearía el contenedor aguajales-db-dev (mismo proyecto, mismo servicio).
+# =============================================================================
+name: pao
+
+services:
+
+  db:
+    build: ./docker/db
+    image: pao/postgis-pgvector:16-3.4
+    container_name: pao-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pao}
+      POSTGRES_USER: ${POSTGRES_USER:-pao}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}
+    ports:
+      - "${DB_PORT_HOST:-5435}:5432"
+    volumes:
+      - pao_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pao} -d ${POSTGRES_DB:-pao}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pao_db_data:
