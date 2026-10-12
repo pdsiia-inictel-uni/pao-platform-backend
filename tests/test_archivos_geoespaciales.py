@@ -12,7 +12,7 @@ from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
 from geoportal.compartido.domain.vo import SlugCapa
 from geoportal.contextos.cargas.domain.vo import CargaRechazada, EstadoSrc, TipoDato
-from geoportal.contextos.cargas.infrastructure.almacen import AlmacenDeCargasEnDisco
+from geoportal.contextos.cargas.infrastructure.almacen import AlmacenTemporalDeCargas
 from geoportal.contextos.cargas.infrastructure.geotiff import InspectorGeoTiffEncabezado
 from geoportal.contextos.cargas.infrastructure.kmz import (
     CompositorDeMosaico,
@@ -124,9 +124,8 @@ def _kmz(ruta: Path, entradas: dict[str, bytes | str]) -> Path:
 
 
 @pytest.fixture
-def conversor(tmp_path):
-    return ConversorKmzAWorldImage(LectorKmz(50, 5 * 1024 * 1024), CompositorDeMosaico(64),
-                                   tmp_path / "trabajo")
+def conversor():
+    return ConversorKmzAWorldImage(LectorKmz(50, 5 * 1024 * 1024), CompositorDeMosaico(64))
 
 
 SLUG = SlugCapa("carga-prueba")
@@ -137,13 +136,15 @@ class TestKmz:
         kmz = _kmz(tmp_path / "a.kmz", {"doc.kml": _kml(("files/o.png", -4.61, -4.62, -74.49, -74.50)),
                                         "files/o.png": _png()})
         r = conversor.convertir(kmz, SLUG)
+        temporal = r.archivo.parent
         try:
             assert r.metadatos.codigo_epsg == 4326 and r.metadatos.numero_de_bandas == 4
             with zipfile.ZipFile(r.archivo) as z:
                 assert sorted(z.namelist()) == ["carga-prueba.pgw", "carga-prueba.png", "carga-prueba.prj"]
         finally:
             r.cerrar()
-        assert not (tmp_path / "trabajo" / SLUG.valor).exists()
+        # La conversión trabaja en la carpeta temporal del sistema y no deja nada.
+        assert not temporal.exists()
 
     def test_mosaico_descarta_la_vista_previa(self, tmp_path, conversor):
         kml = _kml(("a.png", -4.61, -4.62, -74.50, -74.51), ("b.png", -4.61, -4.62, -74.49, -74.50),
@@ -189,15 +190,86 @@ class TestKmz:
             LectorKmz(50, 1024 * 1024).leer(kmz, tmp_path / "y")
 
 
-class TestAlmacenDeCargas:
-    def test_rechaza_por_firma_y_tamano_real(self, tmp_path):
-        almacen = AlmacenDeCargasEnDisco(tmp_path)
+class TestAlmacenTemporal:
+    def test_rechaza_por_firma_y_tamano_real(self):
+        almacen = AlmacenTemporalDeCargas()
         with pytest.raises(CargaRechazada):
             almacen.guardar(SLUG, io.BytesIO(b"GIF89a" * 10), 1000)
+        almacen.eliminar(SLUG)
         with pytest.raises(CargaRechazada, match="tamaño máximo"):
             almacen.guardar(SLUG, io.BytesIO(b"II*\x00" + b"\0" * 5000), 1000)
-        assert list(tmp_path.iterdir()) == []
+        almacen.eliminar(SLUG)
 
-    def test_guarda_con_huella(self, tmp_path):
-        r = AlmacenDeCargasEnDisco(tmp_path).guardar(SLUG, io.BytesIO(b"PK\x03\x04resto"), 1000)
+    def test_guarda_con_huella_y_se_borra(self):
+        almacen = AlmacenTemporalDeCargas()
+        r = almacen.guardar(SLUG, io.BytesIO(b"PKresto"), 1000)
         assert r.ruta.name == "carga-prueba.kmz" and len(r.sha256) == 64 and r.tamano_bytes == 9
+        almacen.eliminar(SLUG)
+        assert not r.ruta.parent.exists()
+
+
+class TestSubidaNoDejaCopia:
+    """La capa vive solo en GeoServer: tras la subida no queda nada en el backend."""
+
+    def _caso(self, publicador, inspector):
+        from datetime import datetime, timezone
+        from geoportal.contextos.cargas.application.cargar_ortofoto import CargarOrtofoto
+        from geoportal.contextos.cargas.domain.modelo import PoliticaDeCarga
+        from geoportal.contextos.cargas.domain.vo import LimitesDeCarga
+
+        class Repo:
+            def contar_de_origen(self, ip):
+                return 0
+
+            def guardar(self, carga):
+                return carga
+
+        almacen = AlmacenTemporalDeCargas()
+        rutas = []
+        guardar = almacen.guardar
+
+        def espiar(slug, contenido, limite):
+            r = guardar(slug, contenido, limite)
+            rutas.append(r.ruta)
+            return r
+
+        almacen.guardar = espiar
+        caso = CargarOrtofoto(Repo(), almacen, inspector, None, publicador,
+                              PoliticaDeCarga(LimitesDeCarga(10**8, 800, 3, 4, 50)), "cargas",
+                              lambda: datetime.now(timezone.utc))
+        return caso, rutas
+
+    def _archivo(self, tmp_path):
+        from geoportal.contextos.cargas.application.cargar_ortofoto import ArchivoSubido
+        ruta = _geotiff(tmp_path / "orto.tif")
+        return ArchivoSubido("orto.tif", ruta.stat().st_size, ruta.open("rb"), "127.0.0.1")
+
+    def test_exito(self, tmp_path):
+        publicadas = []
+
+        class Publicador:
+            def publicar(self, nombre, archivo, formato):
+                assert archivo.exists()  # GeoServer recibe el archivo mientras existe
+                publicadas.append(nombre)
+
+            def despublicar(self, nombre):
+                raise AssertionError("no debería retirarse")
+
+        caso, rutas = self._caso(Publicador(), InspectorGeoTiffEncabezado())
+        caso.ejecutar(self._archivo(tmp_path))
+        assert publicadas and rutas and not rutas[0].parent.exists()
+
+    def test_fallo_de_geoserver(self, tmp_path):
+        from geoportal.compartido.application.excepciones import ServidorMapasNoDisponible
+
+        class Publicador:
+            def publicar(self, nombre, archivo, formato):
+                raise ServidorMapasNoDisponible("caído")
+
+            def despublicar(self, nombre):
+                pass
+
+        caso, rutas = self._caso(Publicador(), InspectorGeoTiffEncabezado())
+        with pytest.raises(ServidorMapasNoDisponible):
+            caso.ejecutar(self._archivo(tmp_path))
+        assert rutas and not rutas[0].parent.exists()

@@ -59,8 +59,10 @@ def hechos_dto(reporte: Reporte) -> list[dict[str, Any]]:
 class ExtractorPdf:
     """Implementa `ExtractorDeReportes`."""
 
-    def __init__(self, conexion: Conexiones) -> None:
+    def __init__(self, conexion: Conexiones, relativa: Callable[[Path], str]) -> None:
         self._conexion = conexion
+        # La base de datos guarda la ruta RELATIVA al directorio de reportes.
+        self._relativa = relativa
 
     # --- lectura sin persistir ------------------------------------------------------
     def inspeccionar(self, ruta: Path) -> Inspeccion:
@@ -98,7 +100,8 @@ class ExtractorPdf:
                 VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 'PENDING')
                 RETURNING id
                 """,
-                (external_id, flight_id, project_id, str(ruta), filename, huella)).fetchone()
+                (external_id, flight_id, project_id, self._relativa(ruta), filename,
+                 huella)).fetchone()
         return fila["id"]
 
     def procesar(self, report_id: int, flight_id: int, project_id: int, ruta: Path) -> bool:

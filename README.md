@@ -41,6 +41,16 @@ las dependencias hacia dentro. **La regla se comprueba**, no es una convención:
 .\.venv\Scripts\lint-imports      # 3 contratos: dominio y aplicación sin frameworks; capas en orden
 ```
 
+## Almacenamiento de archivos
+
+El backend **no guarda archivos propios**:
+
+| Archivo | Dónde se almacena |
+|---|---|
+| Reporte PDF | Carpeta `APP_REPORTES_DIRECTORIO`, fuera del backend (en desarrollo, `C:\Users\nvelarde\Downloads\reports`), con la estructura `{proyecto}/{uuid}.pdf`. `rag.report.file_path` guarda la ruta **relativa** a esa carpeta (migración `0003`), así que puede trasladarse sin perder los reportes registrados |
+| Capas KMZ / TIFF / GeoTIFF | **Únicamente en GeoServer** (workspace `cargas`, en su directorio de datos). El backend usa una copia temporal en `%TEMP%` mientras valida, convierte y publica, y la borra al terminar, con éxito o sin él |
+| Datos extraídos, metadatos y vectores | Base de datos `pao-db` |
+
 ## Flujo del PDF
 
 ```

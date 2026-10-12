@@ -27,7 +27,7 @@ from geoportal.contextos.analisis.infrastructure.adaptadores import CatalogoYCar
 from geoportal.contextos.cargas.application.cargar_ortofoto import CargarOrtofoto
 from geoportal.contextos.cargas.domain.modelo import PoliticaDeCarga
 from geoportal.contextos.cargas.domain.vo import LimitesDeCarga
-from geoportal.contextos.cargas.infrastructure.almacen import AlmacenDeCargasEnDisco
+from geoportal.contextos.cargas.infrastructure.almacen import AlmacenTemporalDeCargas
 from geoportal.contextos.cargas.infrastructure.geotiff import InspectorGeoTiffEncabezado
 from geoportal.contextos.cargas.infrastructure.kmz import (
     CompositorDeMosaico,
@@ -127,7 +127,8 @@ def construir(cfg: Ajustes | None = None) -> Servicios:
                                         cfg.app_geoserver_timeout_lectura)
     publicador = GeoServerRest(cfg.app_geoserver_url, cfg.app_carga_geoserver_user,
                                cfg.app_carga_geoserver_password, cfg.app_geoserver_timeout_conexion,
-                               cfg.app_carga_timeout_publicacion)
+                               cfg.app_carga_timeout_publicacion,
+                               (cfg.app_geoserver_user, cfg.app_geoserver_password))
     ollama = Ollama(cfg.app_ollama_url, cfg.app_ollama_modelo, cfg.app_ollama_modelo_embeddings,
                     cfg.app_ollama_timeout_chat)
     tareas = TareasEnHilos()
@@ -138,38 +139,36 @@ def construir(cfg: Ajustes | None = None) -> Servicios:
     proyectos = ProyectoSql(conexion)
     vuelos = VuelosSql(conexion)
     rasters = RastersSql(conexion)
-    extractor = ExtractorPdf(conexion)
 
     # --- cargas ----------------------------------------------------------------------
-    almacen_cargas = AlmacenDeCargasEnDisco(cfg.directorio_cargas)
+    # Las capas solo se guardan en GeoServer: aquí, una copia temporal por subida.
+    almacen_cargas = AlmacenTemporalDeCargas()
     politica = PoliticaDeCarga(LimitesDeCarga(
         cfg.tamano_maximo_carga, cfg.app_carga_megapixeles_maximos, cfg.app_carga_bandas_minimas,
         cfg.app_carga_bandas_maximas, cfg.app_carga_max_por_origen))
     conversor = ConversorKmzAWorldImage(
         LectorKmz(cfg.app_carga_kmz_max_entradas, cfg.app_carga_kmz_tamano_descomprimido_mb * MB),
-        CompositorDeMosaico(cfg.app_carga_kmz_megapixeles_mosaico),
-        cfg.directorio_cargas / "tmp-kmz")
+        CompositorDeMosaico(cfg.app_carga_kmz_megapixeles_mosaico))
     cargar_ortofoto = CargarOrtofoto(cargas, almacen_cargas, InspectorGeoTiffEncabezado(),
                                      conversor, publicador, politica, cfg.app_carga_workspace, ahora)
 
     def retirar_capa(slug: str, wms_layer: str) -> bool:
-        try:
-            publicador.despublicar(NombreCapa.desde_cualificado(wms_layer, cfg.app_carga_workspace))
-        except Exception as exc:  # noqa: BLE001 — se retira lo demás igualmente
-            log.warning("No se pudo despublicar %s de GeoServer: %s", wms_layer, exc)
-        identidad = SlugCapa(slug)
-        almacen_cargas.eliminar(identidad)
-        return cargas.eliminar(identidad)
+        # Si GeoServer falla, la excepción detiene el borrado del proyecto (503):
+        # no se borra la fila de una capa que sigue publicada.
+        publicador.despublicar(NombreCapa.desde_cualificado(wms_layer, cfg.app_carga_workspace))
+        return cargas.eliminar(SlugCapa(slug))
 
     # --- proyectos y reportes ---------------------------------------------------------
     exigir_proyecto = ExigirProyecto(proyectos)
     contexto = ContextoDeVuelo(exigir_proyecto, vuelos)
     almacen_reportes = AlmacenDeReportesEnDisco(cfg.directorio_reportes)
+    extractor = ExtractorPdf(conexion, almacen_reportes.relativa)
 
     # --- búsqueda semántica -----------------------------------------------------------
     indice = IndiceSql(conexion)
     embeddings = EmbeddingsOllama(ollama, cfg.app_rag_dimension)
-    indexar = IndexarReporte(FuenteSql(conexion, ETIQUETAS), embeddings, indice)
+    indexar = IndexarReporte(FuenteSql(conexion, ETIQUETAS, almacen_reportes.absoluta),
+                             embeddings, indice)
 
     gestion = GestionDeReportes(exigir_proyecto, almacen_reportes, extractor, vuelos, tareas,
                                 indexar, cfg.tamano_maximo_reporte, cfg.app_reportes_previa_minutos)
@@ -191,7 +190,7 @@ def construir(cfg: Ajustes | None = None) -> Servicios:
             EnsambladorMuestraPixel(PoliticaPixelSinDato(), ConversorUtm()), ahora),
         listar_proyectos=ListarProyectos(proyectos),
         crear_proyecto=CrearProyecto(proyectos),
-        eliminar_proyecto=EliminarProyecto(proyectos, rasters, retirar_capa),
+        eliminar_proyecto=EliminarProyecto(proyectos, rasters, retirar_capa, almacen_reportes),
         cargar_en_proyecto=CargarEnProyecto(exigir_proyecto, gestion, cargar_ortofoto, vuelos,
                                             rasters),
         gestion_de_reportes=gestion,

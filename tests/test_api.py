@@ -23,11 +23,15 @@ pytestmark = pytest.mark.db
 class _Publicador:
     def __init__(self):
         self.publicadas, self.retiradas = [], []
+        self.caido = False
 
     def publicar(self, nombre, archivo, formato):
         self.publicadas.append(nombre.cualificado)
 
     def despublicar(self, nombre):
+        if self.caido:
+            from geoportal.compartido.application.excepciones import ServidorMapasNoDisponible
+            raise ServidorMapasNoDisponible("GeoServer no responde")
         self.retiradas.append(nombre.cualificado)
 
 
@@ -81,11 +85,10 @@ def entorno(tmp_path_factory):
 
     datos = tmp_path_factory.mktemp("datos")
     anteriores = {k: os.environ.get(k) for k in
-                  ("DATABASE_URL", "APP_CARGA_DIRECTORIO", "APP_REPORTES_DIRECTORIO",
+                  ("DATABASE_URL", "APP_REPORTES_DIRECTORIO",
                    "APP_RATE_LIMIT_HABILITADO")}
     os.environ.update({
         "DATABASE_URL": url.rsplit("/", 1)[0] + f"/{nombre}_test",
-        "APP_CARGA_DIRECTORIO": str(datos / "cargas"),
         "APP_REPORTES_DIRECTORIO": str(datos / "reports"),
         "APP_RATE_LIMIT_HABILITADO": "false",
     })
@@ -122,7 +125,7 @@ def entorno(tmp_path_factory):
     s.conversar._distancia_maxima = 1.0
 
     with TestClient(crear_app()) as cliente:
-        yield cliente, publicador
+        yield cliente, publicador, datos / "reports"
 
     db.cerrar_pool()
     contenedor.servicios.cache_clear()
@@ -158,7 +161,7 @@ def _eventos(respuesta) -> list[tuple[str, dict]]:
 
 
 def test_flujo_completo(entorno):
-    c, publicador = entorno
+    c, publicador, reportes = entorno
     A = "/api/v1/proyectos"
 
     # --- proyectos ---------------------------------------------------------------
@@ -230,13 +233,33 @@ def test_flujo_completo(entorno):
     resumen = c.get(f"{A}/{pid}/resumen").json()
     assert resumen["capas"] == 1 and resumen["chat"]["disponible"]
 
+    # --- eliminar: con GeoServer caído no se borra nada ----------------------------
+    assert (reportes / str(pid)).is_dir()
+    publicador.caido = True
+    r = c.delete(f"{A}/{pid}")
+    assert r.status_code == 503
+    assert c.get(f"{A}/{pid}/ortofotos").json()  # el proyecto y su capa siguen intactos
+    publicador.caido = False
+
+    # --- eliminar: TODO lo del proyecto desaparece --------------------------------------
     borrado = c.delete(f"{A}/{pid}").json()
     assert borrado["ortofotosRetiradas"] == 1 and publicador.retiradas
+    assert borrado["reportes"] == 1 and borrado["fragmentos"] > 200 and borrado["mensajesDeChat"] >= 2
+    assert borrado["pdfBorrados"] >= 2  # el vigente y el sustituido
+    assert not (reportes / str(pid)).exists()
+    import psycopg
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        for tabla, columna in (("rag.fragmento", "project_id"), ("rag.report", "project_id"),
+                               ("rag.image_result", "project_id"), ("rag.summary_fact", "project_id"),
+                               ("rag.chat_session", "project_id"), ("vuelo", "proyecto_id"),
+                               ("carga", "proyecto_id")):
+            n = conn.execute(f"SELECT count(*) FROM {tabla} WHERE {columna} = %s", (pid,)).fetchone()[0]
+            assert n == 0, f"{tabla} conserva {n} fila(s) del proyecto"
     assert c.delete(f"{A}/{pid}").status_code == 404
 
 
 def test_cuerpo_demasiado_grande_y_errores(entorno):
-    c, _ = entorno
+    c, _, _ = entorno
     r = c.post("/api/v1/proyectos/1/reportes/previsualizacion", content=b"x" * 10,
                headers={"Content-Length": str(500 * 1024 * 1024),
                         "Content-Type": "multipart/form-data; boundary=x"})

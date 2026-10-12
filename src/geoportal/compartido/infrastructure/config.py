@@ -37,7 +37,6 @@ class Ajustes(BaseSettings):
     app_carga_workspace: str = "cargas"
     app_carga_geoserver_user: str
     app_carga_geoserver_password: str
-    app_carga_directorio: Path = Path("./data/cargas")
     app_carga_tamano_maximo_mb: int = Field(default=200, ge=1)
     app_carga_megapixeles_maximos: int = Field(default=800, ge=1)
     app_carga_bandas_minimas: int = Field(default=3, ge=1)
@@ -50,7 +49,9 @@ class Ajustes(BaseSettings):
     app_carga_timeout_publicacion: float = 300.0
 
     # ---- Reportes -----------------------------------------------------------
-    app_reportes_directorio: Path = Path("./data/reports")
+    # Sin valor por defecto: los PDF se guardan FUERA del backend, en la ruta que
+    # se indique (en producción, un almacenamiento propio de reportes).
+    app_reportes_directorio: Path
     app_reportes_tamano_maximo_mb: int = Field(default=25, ge=1)
     app_reportes_previa_minutos: int = Field(default=60, ge=1)
 
@@ -98,10 +99,6 @@ class Ajustes(BaseSettings):
     @property
     def origenes_cors(self) -> list[str]:
         return [o.strip() for o in self.app_cors_allowed_origins.split(",") if o.strip()]
-
-    @property
-    def directorio_cargas(self) -> Path:
-        return self.app_carga_directorio.expanduser().resolve()
 
     @property
     def directorio_reportes(self) -> Path:

@@ -151,14 +151,13 @@ def estado(proyecto_id: ProyectoId, vuelo_id: VueloId, s: Servicios = Depends(se
             summary="Página del reporte confirmado, renderizada como PNG (para las citas del chat)")
 def pagina_de_reporte(proyecto_id: ProyectoId, vuelo_id: VueloId, numero: Pagina,
                       s: Servicios = Depends(servicios)):
-    from pathlib import Path as Ruta
     from geoportal.contextos.reportes.domain.modelo import VueloNoEncontrado
 
     vuelo = s.contexto_de_vuelo.exigir(proyecto_id, vuelo_id)
     reporte = s.extractor.reporte_listo(vuelo.id)
     if reporte is None:
         raise VueloNoEncontrado(f"El vuelo «{vuelo.codigo}» no tiene un reporte procesado.")
-    ruta = Ruta(reporte["file_path"])
+    ruta = s.almacen_de_reportes.absoluta(reporte["file_path"])
     return _png(pagina_png(ruta, numero, ruta.parent))
 
 

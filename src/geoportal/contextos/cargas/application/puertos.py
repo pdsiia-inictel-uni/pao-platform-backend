@@ -19,10 +19,14 @@ class ArchivoAlmacenado:
 
 
 class AlmacenDeCargas(Protocol):
+    """Almacén TEMPORAL: el archivo solo existe mientras dura la subida. La capa
+    publicada vive únicamente en GeoServer."""
+
     def guardar(self, slug: SlugCapa, contenido: BinaryIO, limite_bytes: int) -> ArchivoAlmacenado:
         """Copia verificando firma y tamaño REAL mientras escribe."""
 
-    def eliminar(self, slug: SlugCapa) -> None: ...
+    def eliminar(self, slug: SlugCapa) -> None:
+        """Borra la copia temporal. Se llama SIEMPRE al terminar la subida."""
 
 
 class InspectorGeoTiff(Protocol):

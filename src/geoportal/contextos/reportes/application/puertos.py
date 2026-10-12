@@ -60,6 +60,10 @@ class AlmacenDeReportes(Protocol):
 
     def purgar_previas(self, mas_antiguas_que_minutos: int) -> int: ...
 
+    def eliminar_del_proyecto(self, proyecto_id: int) -> int:
+        """Borra TODOS los PDF del proyecto (vigentes, sustituidos y en espera).
+        Devuelve cuántos PDF se borraron."""
+
 
 @dataclass(frozen=True)
 class Inspeccion:

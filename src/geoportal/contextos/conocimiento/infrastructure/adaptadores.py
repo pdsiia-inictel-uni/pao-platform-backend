@@ -46,9 +46,11 @@ def textos_de_paginas(ruta: Path) -> list[str]:
 class FuenteSql:
     """Implementa `FuenteDeReportes`: lo extraído en `rag` + el texto de cada página."""
 
-    def __init__(self, conexion: Conexiones, etiquetas: dict[str, str]) -> None:
+    def __init__(self, conexion: Conexiones, etiquetas: dict[str, str],
+                 absoluta: Callable[[str], Path]) -> None:
         self._conexion = conexion
         self._etiquetas = etiquetas
+        self._absoluta = absoluta
 
     def cargar(self, report_id: int) -> ReporteParaIndexar:
         with self._conexion() as conn:
@@ -77,7 +79,7 @@ class FuenteSql:
             codigo_vuelo=r["codigo"], zona=r["zona"], version=r["version"],
             fecha_captura=r["fecha_captura"], carpeta_origen=r["carpeta_origen"],
             generado_en=r["generated_at"], nombre_archivo=r["filename"],
-            paginas=textos_de_paginas(Path(r["file_path"])),
+            paginas=textos_de_paginas(self._absoluta(r["file_path"])),
             hechos=[Hecho(h["fact_key"], self._etiquetas.get(h["fact_key"], h["fact_key"]),
                           _SECCIONES.get(h["fact_key"], _POR_DEFECTO), h["fact_value"],
                           h["numeric_value"], h["unit"], h["confidence"] > 0, h["raw_source_text"])

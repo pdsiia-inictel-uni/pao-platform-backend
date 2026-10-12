@@ -36,8 +36,8 @@ log = logging.getLogger("geoportal")
 async def ciclo_de_vida(_: FastAPI):
     abrir_pool()  # falla el arranque si la base no responde
     s = servicios()
-    log.info("Geoportal listo; cargas=%s reportes=%s", s.ajustes.directorio_cargas,
-             s.ajustes.directorio_reportes)
+    log.info("Geoportal listo; reportes PDF en %s; capas en GeoServer (%s)",
+             s.ajustes.directorio_reportes, s.ajustes.app_carga_workspace)
     yield
     s.tareas.cerrar()
     cerrar_pool()

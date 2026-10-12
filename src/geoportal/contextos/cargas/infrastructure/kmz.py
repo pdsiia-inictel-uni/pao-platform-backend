@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -393,14 +394,13 @@ def _resolucion_cm(recuadro: RecuadroGeografico, ancho_px: int) -> Decimal | Non
 class ConversorKmzAWorldImage:
     """Implementa `ConversorKmz`."""
 
-    def __init__(self, lector: LectorKmz, compositor: CompositorDeMosaico,
-                 directorio_trabajo: Path) -> None:
+    def __init__(self, lector: LectorKmz, compositor: CompositorDeMosaico) -> None:
         self._lector = lector
         self._compositor = compositor
-        self._trabajo = directorio_trabajo
 
     def convertir(self, kmz: Path, slug: SlugCapa) -> RasterConvertido:
-        temporal = self._trabajo / slug.valor
+        # Carpeta temporal del sistema: la conversión no deja nada en el backend.
+        temporal = Path(tempfile.mkdtemp(prefix=f"geoportal-kmz-{slug.valor}-"))
         completado = False
         try:
             superposiciones = self._lector.leer(kmz, temporal)

@@ -82,3 +82,6 @@ class ProyectoRepositorio(Protocol):
     def guardar(self, proyecto: Proyecto, slug: str) -> Proyecto: ...
 
     def eliminar(self, proyecto_id: int) -> bool: ...
+
+    def contenido(self, proyecto_id: int) -> dict[str, int]:
+        """Cuántos vuelos, reportes, fragmentos y mensajes tiene (para informar del borrado)."""

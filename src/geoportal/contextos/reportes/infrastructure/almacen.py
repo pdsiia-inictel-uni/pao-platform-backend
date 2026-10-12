@@ -1,8 +1,11 @@
 """PDF de reportes en disco: definitivos, archivados y en espera de confirmación.
 
-    data/reports/{proyecto}/{uuid}.pdf                    reporte vigente
-    data/reports/{proyecto}/{uuid}.{AAAAMMDD-HHMMSS}.pdf  reporte sustituido (se conserva)
-    data/reports/_previas/{token}.pdf + .json             vista previa sin confirmar
+    {APP_REPORTES_DIRECTORIO}/{proyecto}/{uuid}.pdf                    reporte vigente
+    {APP_REPORTES_DIRECTORIO}/{proyecto}/{uuid}.{AAAAMMDD-HHMMSS}.pdf  reporte sustituido
+    {APP_REPORTES_DIRECTORIO}/_previas/{token}.pdf + .json             vista previa sin confirmar
+
+La carpeta está FUERA del backend y la base de datos guarda la ruta relativa a
+ella, de modo que puede trasladarse sin que los reportes dejen de encontrarse.
 
 Ninguno de estos directorios se sirve por HTTP directamente: las páginas de una
 vista previa se entregan RENDERIZADAS como PNG por un endpoint que comprueba el
@@ -76,6 +79,19 @@ class AlmacenDeReportesEnDisco:
         destino = carpeta / f"{reporte_id}.pdf"
         temporal.replace(destino)
         return ReporteAlmacenado(destino, sha, total)
+
+    def relativa(self, ruta: Path) -> str:
+        """Ruta que se guarda en la base de datos: relativa al directorio de
+        reportes («4/uuid.pdf»). Así la carpeta puede moverse —a otro disco, a otro
+        servidor— sin que los reportes ya registrados dejen de encontrarse."""
+        return ruta.resolve().relative_to(self.directorio).as_posix()
+
+    def absoluta(self, relativa: str) -> Path:
+        """Resuelve una ruta guardada, confinada al directorio de reportes."""
+        ruta = (self.directorio / relativa).resolve()
+        if not ruta.is_relative_to(self.directorio):
+            raise PermissionError(f"ruta de reporte fuera del directorio: {relativa}")
+        return ruta
 
     def ruta_de(self, proyecto_id: int, reporte_id: UUID) -> Path | None:
         ruta = self.directorio / str(int(proyecto_id)) / f"{reporte_id}.pdf"
@@ -160,6 +176,21 @@ class AlmacenDeReportesEnDisco:
             except (OSError, ValueError):
                 continue
         return purgadas
+
+    def eliminar_del_proyecto(self, proyecto_id: int) -> int:
+        import shutil
+        carpeta = self.directorio / str(int(proyecto_id))
+        borrados = len(list(carpeta.glob("*.pdf"))) if carpeta.is_dir() else 0
+        shutil.rmtree(carpeta, ignore_errors=True)
+        # Vistas previas sin confirmar del mismo proyecto.
+        for meta in (self.directorio / _PREVIAS).glob("*.json"):
+            try:
+                if json.loads(meta.read_text(encoding="utf-8")).get("proyectoId") == proyecto_id:
+                    self._borrar_previa(UUID(meta.stem))
+                    borrados += 1
+            except (OSError, ValueError):
+                continue
+        return borrados
 
     def directorio_de_previas(self) -> Path:
         return self.directorio / _PREVIAS

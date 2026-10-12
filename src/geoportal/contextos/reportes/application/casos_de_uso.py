@@ -412,26 +412,61 @@ class ConsultasDeVuelos:
 #  Eliminar un proyecto
 # ---------------------------------------------------------------------------
 class EliminarProyecto:
-    """Retira primero las capas de GeoServer y del disco; después borra la fila.
+    """Elimina un proyecto y TODO lo que le pertenece, sin dejar huérfanos.
 
-    El orden importa: borrar primero la fila dejaría capas publicadas sin dueño
-    (la clave ajena es ON DELETE SET NULL). Los PDF originales se conservan.
+    Orden, y por qué:
+      1. Capas: se retiran de GeoServer —publicación y archivos— y se borra su
+         fila. Si GeoServer no responde, el borrado se DETIENE y el proyecto se
+         conserva: borrarlo igualmente dejaría capas publicadas sin dueño y sin
+         forma de retirarlas desde la aplicación.
+      2. Base de datos: al borrar el proyecto se eliminan en cascada sus vuelos,
+         reportes, cifras, resultados por imagen, fragmentos con sus vectores
+         (pgvector) y conversaciones del chat.
+      3. Archivos PDF: la carpeta del proyecto (reportes vigentes y sustituidos)
+         y sus vistas previas pendientes. Va después de la base de datos para
+         que un fallo de esta no deje filas apuntando a archivos ya borrados.
     """
 
     def __init__(self, proyectos: ProyectoRepositorio, rasters: RastersDelProyecto,
-                 retirar_capa: Callable[[str, str], bool]) -> None:
+                 retirar_capa: Callable[[str, str], bool], almacen: AlmacenDeReportes) -> None:
         self._proyectos = proyectos
         self._rasters = rasters
         self._retirar_capa = retirar_capa
+        self._almacen = almacen
 
     def ejecutar(self, proyecto_id: int) -> dict[str, Any]:
         if self._proyectos.buscar_por_id(proyecto_id) is None:
             raise ProyectoNoEncontrado(proyecto_id)
+        contenido = self._proyectos.contenido(proyecto_id)
+
         retiradas = sum(1 for o in self._rasters.ortofotos_del_proyecto(proyecto_id)
                         if self._retirar_capa(o.slug, o.wms_layer))
+
         if not self._proyectos.eliminar(proyecto_id):
             raise ProyectoNoEncontrado(proyecto_id)
-        log.info("Proyecto %s eliminado junto con %d ortofoto(s)", proyecto_id, retiradas)
-        return {"eliminado": True, "ortofotosRetiradas": retiradas,
-                "mensaje": "Proyecto eliminado." if retiradas == 0
-                else f"Proyecto eliminado junto con {retiradas} ortofoto(s)."}
+
+        try:
+            pdf = self._almacen.eliminar_del_proyecto(proyecto_id)
+        except OSError:
+            log.exception("No se pudieron borrar los PDF del proyecto %s", proyecto_id)
+            pdf = 0
+
+        log.info("Proyecto %s eliminado: %d capa(s), %d vuelo(s), %d reporte(s), %d PDF, "
+                 "%d fragmento(s), %d mensaje(s)", proyecto_id, retiradas, contenido["vuelos"],
+                 contenido["reportes"], pdf, contenido["fragmentos"], contenido["mensajes"])
+        partes = [f"{retiradas} capa(s) retirada(s) de GeoServer"] if retiradas else []
+        if contenido["reportes"] or pdf:
+            partes.append(f"{contenido['reportes']} reporte(s) y {pdf} archivo(s) PDF")
+        if contenido["fragmentos"]:
+            partes.append(f"{contenido['fragmentos']} fragmento(s) del índice semántico")
+        return {
+            "eliminado": True,
+            "ortofotosRetiradas": retiradas,
+            "vuelos": contenido["vuelos"],
+            "reportes": contenido["reportes"],
+            "pdfBorrados": pdf,
+            "fragmentos": contenido["fragmentos"],
+            "mensajesDeChat": contenido["mensajes"],
+            "mensaje": "Proyecto eliminado." if not partes
+            else "Proyecto eliminado junto con " + ", ".join(partes) + ".",
+        }

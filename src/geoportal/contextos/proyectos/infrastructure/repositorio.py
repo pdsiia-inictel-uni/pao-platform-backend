@@ -48,6 +48,17 @@ class ProyectoSql:
                 (slug, proyecto.nombre, proyecto.descripcion)).fetchone()
         return _a_dominio(fila)
 
+    def contenido(self, proyecto_id: int) -> dict[str, int]:
+        with self._conexion() as conn:
+            return conn.execute("""
+                SELECT (SELECT count(*) FROM vuelo WHERE proyecto_id = %(p)s) AS vuelos,
+                       (SELECT count(*) FROM rag.report WHERE project_id = %(p)s) AS reportes,
+                       (SELECT count(*) FROM rag.fragmento WHERE project_id = %(p)s) AS fragmentos,
+                       (SELECT count(*) FROM rag.chat_message m
+                          JOIN rag.chat_session s ON s.id = m.session_id
+                         WHERE s.project_id = %(p)s) AS mensajes
+            """, {"p": proyecto_id}).fetchone()
+
     def eliminar(self, proyecto_id: int) -> bool:
         """Borra en cascada vuelos, reportes, datos extraídos y fragmentos. Las
         capas quedan con proyecto_id NULL: su retirada de GeoServer la hace el

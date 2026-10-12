@@ -6,9 +6,10 @@ Orden de las cosas y por qué:
   3. Leer el encabezado (o convertir el KMZ) y aplicar la política.
   4. Publicar en GeoServer.
   5. Registrar la fila.
+  6. Borrar la copia temporal: la capa queda ÚNICAMENTE en GeoServer.
 Si algo falla después del paso 2 se COMPENSA: se retira de GeoServer lo que se
-hubiera publicado y se borra el archivo. Sin eso quedarían capas publicadas sin
-fila —servidas a quien adivine su nombre y sin forma de retirarlas desde la API—.
+hubiera publicado. Sin eso quedarían capas publicadas sin fila —servidas a quien
+adivine su nombre y sin forma de retirarlas desde la API—.
 """
 
 from __future__ import annotations
@@ -123,6 +124,12 @@ class CargarOrtofoto:
         except Exception as exc:
             self._compensar(slug, nombre, publicado, exc)
             raise
+        finally:
+            # Con éxito o sin él, el backend no conserva la capa.
+            try:
+                self._almacen.eliminar(slug)
+            except Exception:  # noqa: BLE001
+                log.exception("No se pudo borrar la copia temporal de la carga %s", slug.valor)
 
     def _compensar(self, slug, nombre: NombreCapa, publicado: bool, causa: Exception) -> None:
         log.warning("Carga %s fallida (%r); revirtiendo", slug.valor, causa)
@@ -132,7 +139,3 @@ class CargarOrtofoto:
             except Exception:  # noqa: BLE001
                 log.exception("No se pudo retirar de GeoServer la capa %s tras un fallo de carga",
                               nombre.cualificado)
-        try:
-            self._almacen.eliminar(slug)
-        except Exception:  # noqa: BLE001
-            log.exception("No se pudo borrar el archivo de la carga %s tras un fallo", slug.valor)

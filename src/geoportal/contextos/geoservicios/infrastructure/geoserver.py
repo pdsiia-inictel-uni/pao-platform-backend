@@ -38,13 +38,22 @@ class GeoServerRest:
     """Implementa `PublicadorDeCapas` sobre la API REST de GeoServer."""
 
     def __init__(self, url_base: str, usuario: str, password: str,
-                 timeout_conexion: float, timeout_publicacion: float) -> None:
+                 timeout_conexion: float, timeout_publicacion: float,
+                 credencial_admin: tuple[str, str] | None = None) -> None:
         self._url = url_base.rstrip("/")
         self._cliente = httpx.Client(
             auth=(usuario, password),
             timeout=httpx.Timeout(timeout_publicacion, connect=timeout_conexion),
             follow_redirects=False,
         )
+        # Solo para borrar los ARCHIVOS de una capa ya retirada: la API de
+        # recursos del directorio de datos exige administración, y la cuenta de
+        # publicación, de mínimo privilegio, no la tiene.
+        self._admin = httpx.Client(
+            auth=credencial_admin,
+            timeout=httpx.Timeout(timeout_publicacion, connect=timeout_conexion),
+            follow_redirects=False,
+        ) if credencial_admin else None
 
     def _ruta(self, *segmentos: str) -> str:
         return self._url + "/rest/" + "/".join(quote(s, safe="") for s in segmentos)
@@ -101,8 +110,32 @@ class GeoServerRest:
         if 400 <= respuesta.status_code < 500:
             log.debug("GeoServer respondió %s al retirar %s: se considera ya inexistente",
                       respuesta.status_code, nombre.cualificado)
+        else:
+            log.info("Capa %s retirada de GeoServer", nombre.cualificado)
+        self._borrar_archivos(nombre)
+
+    def _borrar_archivos(self, nombre: NombreCapa) -> None:
+        """Borra la carpeta de la capa en el directorio de datos de GeoServer.
+
+        `purge=all` no siempre la elimina —con las capas WorldImage, convertidas
+        desde un KMZ, quedan la imagen y su world file—, y una capa retirada no
+        debe dejar archivos huérfanos. Que ya no exista no es un error.
+        """
+        if self._admin is None:
             return
-        log.info("Capa %s retirada de GeoServer", nombre.cualificado)
+        url = self._url + "/rest/resource/" + "/".join(
+            quote(s, safe="") for s in ("data", nombre.workspace, nombre.capa))
+        try:
+            respuesta = self._admin.delete(url)
+        except httpx.HTTPError as exc:
+            raise ServidorMapasNoDisponible(
+                f"No se pudieron borrar los archivos de {nombre.cualificado}: {exc}") from exc
+        if respuesta.status_code >= 500:
+            raise ServidorMapasNoDisponible(
+                f"GeoServer respondió {respuesta.status_code} al borrar los archivos de "
+                f"{nombre.cualificado}")
+        if respuesta.status_code < 400:
+            log.info("Archivos de la capa %s borrados de GeoServer", nombre.cualificado)
 
 
 def geoserver_alcanzable(cliente: httpx.Client) -> bool:
