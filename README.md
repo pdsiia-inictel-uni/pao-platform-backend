@@ -1,153 +1,179 @@
-# Backend — Geoportal de Aguajales (Python)
+# Backend — Aguajal Geoportal (Python)
 
-API REST del geoportal: catálogo curado, proyectos, vuelos, capas KMZ/GeoTIFF
-publicadas en GeoServer, reporte PDF de conteo de plantas con **vista previa
-antes de confirmar** y **chat con búsqueda semántica (RAG) sobre el PDF**.
+REST API of the geoportal: curated catalog, projects, flights, KMZ/GeoTIFF layers
+published in GeoServer, PDF plant-count report with a **preview before
+confirming** and a **chat with semantic search (RAG) over the PDF**.
 
-Sustituye a los dos servicios del sistema anterior
-(`C:\PROJECTS\AguajalesProjects\backend`, Java/Spring, y `report-service`,
-Python/FastAPI) por **un solo monolito modular** con diseño guiado por el
-dominio. La API pública `/api/v1` se conserva, así que el frontend apenas cambia.
+A **modular monolith** with domain-driven design. Messages are internationalized:
+English by default and Spanish, chosen with the `Accept-Language` header.
 
-## Tecnología
+## Technology
 
 Python 3.11 · FastAPI · psycopg 3 · PostgreSQL 16 + PostGIS 3 + **pgvector** ·
 Alembic · pdfplumber/pypdfium2 · pyproj · Pillow · shapely · defusedxml ·
-Ollama (`gemma4:e2b` redacta, `embeddinggemma` vectoriza) · pytest · import-linter.
+Ollama (`gemma4:e2b` writes, `embeddinggemma` vectorizes) · pytest · import-linter.
 
-## Organización
+## Structure
+
+Bounded contexts at the package root, next to `shared`, each one split in
+`domain → application → infrastructure → interfaces`:
 
 ```
 src/geoportal/
-├── compartido/            value objects, excepciones, cifras, config, BD, Ollama, middlewares, errores
-├── contextos/
-│   ├── catalogo/          capas ráster curadas y sus parcelas
-│   ├── analisis/          consulta de píxel (GetFeatureInfo) y conversión UTM
-│   ├── cargas/            validación, KMZ → WorldImage, inspección de GeoTIFF, publicación
-│   ├── geoservicios/      cliente REST de GeoServer
-│   ├── territorio/        departamento/provincia con límites empaquetados (sin internet)
-│   ├── proyectos/         listar, crear
-│   ├── reportes/          vista previa, confirmación, extracción del PDF, vuelos, coherencia,
-│   │                      resumen y narrativa, borrado de proyectos
-│   └── conocimiento/      RAG: fragmentos, embeddings (pgvector), recuperación y chat SSE
-├── contenedor.py          raíz de composición (qué adaptador implementa cada puerto)
-└── main.py                aplicación FastAPI
+├── shared/          value objects, exceptions, messages (i18n), figures, configuration,
+│                    database, Ollama, middlewares, error handlers
+├── catalog/         curated raster layers and their plots
+├── analysis/        pixel query (GetFeatureInfo) and UTM conversion
+├── uploads/         validation, KMZ → WorldImage, GeoTIFF inspection, publication
+├── geoservices/     GeoServer REST client
+├── territory/       department/province with packaged boundaries (no internet)
+├── projects/        list, create
+├── reports/         preview, confirmation, PDF extraction, flights, consistency,
+│                    summary and narrative, project deletion
+├── knowledge/       RAG: fragments, embeddings (pgvector), retrieval and SSE chat
+├── container.py     composition root (which adapter implements each port)
+└── main.py          FastAPI application
 ```
 
-Cada contexto tiene `domain → application → infrastructure → interfaces`, con
-las dependencias hacia dentro. **La regla se comprueba**, no es una convención:
+Inside a context:
+
+| Layer | Contents |
+|---|---|
+| `domain/model/` | `aggregates.py`, `entities.py`, `value_objects.py` |
+| `domain/` | `exceptions.py`, `repositories.py` (ports), `services.py` |
+| `application/` | `command_services.py`, `query_services.py`, `outbound_services.py` (ports) |
+| `infrastructure/` | `persistence/repositories.py` and one folder per technology (`geoserver/`, `kmz/`, `llm/`…) |
+| `interfaces/rest/` | `<resource>_controller.py`, `resources.py` (requests), `transform.py` (assemblers) |
+
+Naming: modules and functions in `snake_case`, classes in `PascalCase`, constants
+in `UPPER_CASE`; tables in plural `snake_case` (`projects`, `flights`,
+`uploads`, `rag.reports`…); JSON in `camelCase`.
+
+**The layering rule is checked**, it is not a convention:
 
 ```powershell
-.\.venv\Scripts\lint-imports      # 3 contratos: dominio y aplicación sin frameworks; capas en orden
+.\.venv\Scripts\lint-imports      # 3 contracts: domain and application without frameworks; ordered layers
 ```
 
-## Almacenamiento de archivos
+## Internationalization
 
-El backend **no guarda archivos propios**:
+- The domain never writes sentences: it raises exceptions and returns warnings as
+  a `Message` (a code and its parameters).
+- `shared/infrastructure/i18n/messages.properties` (English) and
+  `messages_es.properties` (Spanish) hold the texts, as a Spring `MessageSource`.
+- `LanguageMiddleware` reads `Accept-Language` and answers `Content-Language`;
+  the controllers write every `Message` in that language.
+- The chat answers in the language of the request. The index fragments are
+  written in the language of the reports (Spanish), like the PDF itself.
 
-| Archivo | Dónde se almacena |
+## File storage
+
+The backend **keeps no files of its own**:
+
+| File | Where it is stored |
 |---|---|
-| Reporte PDF | Carpeta `APP_REPORTES_DIRECTORIO`, fuera del backend (en desarrollo, `C:\Users\nvelarde\Downloads\reports`), con la estructura `{proyecto}/{uuid}.pdf`. `rag.report.file_path` guarda la ruta **relativa** a esa carpeta (migración `0003`), así que puede trasladarse sin perder los reportes registrados |
-| Capas KMZ / TIFF / GeoTIFF | **Únicamente en GeoServer** (workspace `cargas`, en su directorio de datos). El backend usa una copia temporal en `%TEMP%` mientras valida, convierte y publica, y la borra al terminar, con éxito o sin él |
-| Datos extraídos, metadatos y vectores | Base de datos `pao-db` |
+| PDF report | Folder `APP_REPORTS_DIRECTORY`, outside the backend (in development, `C:\Users\nvelarde\Downloads\reports`), as `{project}/{uuid}.pdf`. `rag.reports.file_path` stores the path **relative** to that folder, so it can be moved |
+| KMZ / TIFF / GeoTIFF layers | **Only in GeoServer** (workspace `uploads`). The backend uses a temporary copy in `%TEMP%` while it validates, converts and publishes, and deletes it at the end, with or without success |
+| Extracted data, metadata and vectors | Database `pao-db` |
 
-## Flujo del PDF
+Deleting a project removes everything that belongs to it: its layers in GeoServer
+(publication and files), its rows (flights, reports, fragments, chat) and its PDFs.
+
+## PDF flow
 
 ```
-Elegir PDF ──► POST /reportes/previsualizacion   (zona de espera; NO registra nada)
-                 │  el servidor lee el PDF entero: vuelo, cifras, advertencias, nº de páginas
+Choose PDF ──► POST /reports/previews        (waiting area; registers NOTHING)
+                 │  the server reads the whole PDF: flight, figures, warnings, pages
                  ▼
-Vista previa ──► GET  .../previsualizacion/{token}/paginas/{n}   (PNG de cada página)
+Preview ─────► GET  .../previews/{token}/pages/{n}   (PNG of every page)
                  │
        ┌─────────┴──────────┐
-  Descartar              Confirmar ──► POST .../previsualizacion/{token}/confirmar
-  (se borra)                │   crea el vuelo si no existe, archiva el reporte anterior
+   Discard               Confirm ──► POST .../previews/{token}/confirm
+  (deleted)                 │   creates the flight if needed, archives the previous report
                             ▼
-                  extracción determinista (rag.*) ──► indexación semántica (rag.fragmento)
+                  deterministic extraction (rag.*) ──► semantic indexing (rag.fragments)
                             ▼
-                  chatDisponible = true  ──► POST /vuelos/{v}/chat (SSE)
+                  chatAvailable = true  ──► POST /flights/{f}/chat (SSE)
 ```
 
-Un PDF sin la plantilla del reporte se rechaza en la vista previa y no se
-conserva. Una vista previa no confirmada caduca (`APP_REPORTES_PREVIA_MINUTOS`).
-El chat responde **409** mientras el PDF no esté extraído **e** indexado.
+A PDF without the report template is rejected in the preview and not kept. An
+unconfirmed preview expires (`APP_REPORTS_PREVIEW_MINUTES`). The chat answers
+**409** until the PDF is extracted **and** indexed.
 
-## Búsqueda semántica (RAG)
+## Semantic search (RAG)
 
-- **Fragmentos** (`conocimiento/domain/fragmentos.py`): además del texto de cada
-  página (sin las filas de la tabla, que confunden la búsqueda), se escriben
-  fragmentos estructurados a partir del parser determinista: ficha del vuelo,
-  cada cifra del resumen con su etiqueta y unidad, una fila por imagen, los
-  archivos declarados y estadísticas de la tabla **rotuladas como calculadas por
-  el sistema**. Un dato corrupto en el PDF se indexa como «ILEGIBLE», con su
-  texto original, y nunca se reconstruye.
-- **Recuperación**: pgvector con índice HNSW y distancia coseno, **siempre
-  filtrada por vuelo**. Si ningún fragmento supera el umbral
-  (`APP_RAG_DISTANCIA_MAXIMA`), se responde «Esa información no está en el
-  reporte» sin llamar al modelo.
-- **Generación**: `gemma4:e2b` redacta solo con los fragmentos y los cita
-  (`[F1]`, `[F2]`…), token a token por SSE.
-- **Verificación**: toda cifra de la respuesta tiene que estar en los fragmentos
-  recuperados. Si el modelo inventa una (o se pone vago, o no responde), se
-  descarta y se entregan los pasajes literales del PDF. El evento `result` lo
-  dice (`verified`, `fallbackReason`) y lleva las fuentes con su página.
+- **Fragments** (`knowledge/domain/services.py`): besides the text of every page
+  (without the table rows, which confuse the search), structured fragments are
+  written from the deterministic parser: flight card, every summary figure with
+  its label and unit, one row per image, the declared files and statistics of the
+  table **labelled as computed by the system**. A corrupted value of the PDF is
+  indexed as unreadable, with its original text, and never rebuilt.
+- **Retrieval**: pgvector with an HNSW index and cosine distance, **always
+  filtered by flight**. If no fragment passes the threshold
+  (`APP_RAG_MAX_DISTANCE`), the answer is that the information is not in the
+  report, without calling the model.
+- **Generation**: `gemma4:e2b` writes only with the fragments and cites them
+  (`[F1]`, `[F2]`…), token by token over SSE.
+- **Verification**: every figure of the answer must be in the retrieved
+  fragments (in Spanish or English notation). If the model invents one (or gets
+  vague, or does not answer), the answer is discarded and the literal passages of
+  the PDF are delivered. The `result` event says so (`verified`, `fallbackReason`).
 
-Tras cambiar el troceado o el modelo de embeddings:
-`.\.venv\Scripts\python.exe scripts\reindexar.py`.
+After changing the fragments or the embedding model:
+`.\.venv\Scripts\python.exe scripts\reindex.py`.
 
-## Puesta en marcha
+## Getting started
 
-### 1. Base de datos (Docker)
+### 1. Database (Docker)
 
 ```powershell
 cd C:\PROJECTS\pao\backend
-copy .env.example .env          # rellenar contraseñas
+copy .env.example .env          # fill in the passwords
 docker compose -f docker-compose.dev.yml up -d --build
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-Contenedor `pao-db` (PostgreSQL 16 + pgvector + PostGIS), puerto **5435**. La
-base del sistema Java (`aguajales-db-dev`, 5434) no se toca.
+Container `pao-db` (PostgreSQL 16 + pgvector + PostGIS), port **5435**.
 
-> **`name: pao` en el compose es obligatorio.** Sin él, Compose toma el nombre
-> de la carpeta (`backend`), el mismo que el del proyecto Java, y al levantarlo
-> **recrearía el contenedor `aguajales-db-dev`**.
+> **`name: pao` in the compose file is mandatory.** Without it, Compose takes the
+> folder name (`backend`), the same as the Java project's, and bringing it up
+> **would recreate the `aguajales-db-dev` container**.
 
-### 2. Dependencias de Python
+### 2. Python dependencies
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-**Equipos con Control de aplicaciones de Windows (WDAC / Smart App Control).**
-Bloquea DLL sin reputación de algunos paquetes. Lo que se hizo, y por qué:
+**Machines with Windows Application Control (WDAC / Smart App Control).** It
+blocks DLLs without reputation of some packages:
 
-| Paquete | Problema | Solución |
+| Package | Problem | Solution |
 |---|---|---|
-| `rasterio` (GDAL) | DLL bloqueada | No se usa: `cargas/infrastructure/geotiff.py` lee el encabezado TIFF/GeoKeys en Python puro y reproyecta con pyproj |
-| `psycopg-binary` | DLL bloqueada | Se desinstala; psycopg usa su implementación pura con la `libpq.dll` de PostgreSQL instalado (firmada). `geoportal/__init__.py` la localiza; o fijarla con `APP_LIBPQ_DIR` |
-| `sqlalchemy` (solo Alembic) | extensión Cython bloqueada | `set DISABLE_SQLALCHEMY_CEXT=1` y `pip install --no-binary sqlalchemy --force-reinstall sqlalchemy` |
-| `charset-normalizer` 3.5.2 | DLL bloqueada | Fijar `charset-normalizer==3.5.1` |
+| `rasterio` (GDAL) | blocked DLL | Not used: `uploads/infrastructure/geotiff/header_inspector.py` reads the TIFF header/GeoKeys in pure Python and reprojects with pyproj |
+| `psycopg-binary` | blocked DLL | Uninstall it; psycopg uses its pure implementation with the `libpq.dll` of the installed PostgreSQL (signed). `geoportal/__init__.py` finds it; or set `APP_LIBPQ_DIR` |
+| `sqlalchemy` (Alembic only) | blocked Cython extension | `set DISABLE_SQLALCHEMY_CEXT=1` and `pip install --no-binary sqlalchemy --force-reinstall sqlalchemy` |
+| `charset-normalizer` 3.5.2 | blocked DLL | Pin `charset-normalizer==3.5.1` |
 
-En Linux/Docker nada de esto aplica.
+None of this applies on Linux/Docker.
 
 ### 3. GeoServer
 
-Workspace `cargas` y usuario de mínimo privilegio `cargas_publicador`:
+Workspaces `inictel` (curated catalog) and `uploads`, and the least privilege
+user `uploads_publisher` (role `UPLOADS`):
 
 ```bash
 set -a; . ./.env; set +a
-GEOSERVER_PASSWORD="$APP_GEOSERVER_PASSWORD" PASSWORD_CARGAS="$APP_CARGA_GEOSERVER_PASSWORD" \
-  USUARIO_CARGAS="$APP_CARGA_GEOSERVER_USER" ./scripts/geoserver-init.sh
+GEOSERVER_PASSWORD="$APP_GEOSERVER_PASSWORD" UPLOADS_PASSWORD="$APP_UPLOAD_GEOSERVER_PASSWORD" \
+  ./scripts/geoserver-init.sh
 ```
 
-En la imagen `docker.osgeo.org/geoserver` el rol de administración es
-`ROLE_ADMINISTRATOR`, y `security/rest.properties` (en `/opt/geoserver_data`)
-**solo se lee al arrancar**. El de esta instancia quedó así (copia del original en
-`rest.properties.bak-antes-pao`) y requiere `docker restart geoserver`:
+In the `docker.osgeo.org/geoserver` image the administration role is
+`ROLE_ADMINISTRATOR`, and `security/rest.properties` (in `/opt/geoserver_data`)
+**is only read at startup** (`docker restart geoserver` after editing it):
 
 ```properties
-/rest/workspaces/cargas/coveragestores/**;GET,POST,PUT,DELETE=CARGAS,ROLE_ADMINISTRATOR
+/rest/workspaces/uploads/coveragestores/**;GET,POST,PUT,DELETE=UPLOADS,ROLE_ADMINISTRATOR
 /**;GET,HEAD,OPTIONS=ROLE_ADMINISTRATOR
 /**;POST,DELETE,PUT=ROLE_ADMINISTRATOR
 ```
@@ -159,71 +185,72 @@ docker exec ollama ollama pull gemma4:e2b
 docker exec ollama ollama pull embeddinggemma
 ```
 
-### 5. Arranque
+### 5. Run
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn geoportal.main:app --port 8000 --app-dir src
 ```
 
-| Recurso | URL |
+| Resource | URL |
 |---|---|
-| API | `http://localhost:8000/api/v1/proyectos` |
+| API | `http://localhost:8000/api/v1/projects` |
 | OpenAPI | `http://localhost:8000/docs` |
-| Salud | `/health` · `/actuator/health/liveness` · `/actuator/health/readiness` |
+| Health | `/health` · `/actuator/health/liveness` · `/actuator/health/readiness` |
 
 Frontend: `cd C:\PROJECTS\pao\frontend` · `npm start` → `http://localhost:4200`
-(el proxy reenvía `/api` a 8000 y `/geoserver` a 8080).
+(the proxy forwards `/api` to 8000 and `/geoserver` to 8080).
 
-Orden: base de datos, GeoServer y Ollama → backend → frontend.
+Order: database, GeoServer and Ollama → backend → frontend.
 
 ## API (`/api/v1`)
 
-| Método | Ruta | Función |
+| Method | Path | Purpose |
 |---|---|---|
-| GET | `/capas` · `/capas/{slug}` | Catálogo curado y ficha |
-| GET | `/capas/{slug}/pixel?lon=&lat=` | Valores de banda (catálogo y capas `carga-…`) |
-| GET · POST | `/proyectos` | Listar · crear |
-| DELETE | `/proyectos/{p}` | Eliminar (retira sus capas de GeoServer y del disco) |
-| POST | `/proyectos/{p}/reportes/previsualizacion` | **Vista previa** del PDF (multipart `reporte`) |
-| GET · DELETE | `/proyectos/{p}/reportes/previsualizacion/{token}` | Consultar · descartar |
-| GET | `/proyectos/{p}/reportes/previsualizacion/{token}/paginas/{n}` | Página como PNG |
-| POST | `/proyectos/{p}/reportes/previsualizacion/{token}/confirmar` | **Confirmar** |
-| POST | `/proyectos/{p}/carga` | Capa (y/o PDF sin vista previa, por compatibilidad): `ortofoto`, `reporte`, `tipo` |
-| GET | `/proyectos/{p}/ortofotos` · `/resumen` · `/resumen/narrativa` | Capas, ficha y prosa verificada |
-| GET | `/proyectos/{p}/vuelos` | Vuelos, estado del reporte, del índice y `chatDisponible` |
-| POST | `/proyectos/{p}/vuelos/{v}/reporte` | Reemplazar el PDF de un vuelo (`codigoVuelo`, `archivo`) |
-| GET | `/proyectos/{p}/vuelos/{v}/reporte/estado` | Estado, advertencias, índice y motivo si no hay chat |
-| GET | `/proyectos/{p}/vuelos/{v}/reporte/paginas/{n}` | Página del PDF confirmado (citas del chat) |
-| GET | `/proyectos/{p}/vuelos/{v}/resultados-imagen.geojson` · `/resumen` · `/validacion` | Puntos, cifras, coherencia |
-| PUT | `/proyectos/{p}/vuelos/{v}/ortofotos/{slug}` | Vincular una capa al vuelo |
-| POST | `/proyectos/{p}/vuelos/{v}/chat` | Chat SSE: `session`, `sources`, `token`, `result`, `done`, `error` |
+| GET | `/layers` · `/layers/{slug}` | Curated catalog and card |
+| GET | `/layers/{slug}/pixel?lon=&lat=` | Band values (catalog and `upload-…` layers) |
+| GET · POST | `/projects` | List · create |
+| DELETE | `/projects/{p}` | Delete it and everything in it |
+| POST | `/projects/{p}/reports/previews` | **PDF preview** (multipart `report`) |
+| GET · DELETE | `/projects/{p}/reports/previews/{token}` | Query · discard |
+| GET | `/projects/{p}/reports/previews/{token}/pages/{n}` | Page as PNG |
+| POST | `/projects/{p}/reports/previews/{token}/confirm` | **Confirm** |
+| POST | `/projects/{p}/uploads` | Layer (and/or PDF without preview): `layer`, `report`, `type` |
+| GET | `/projects/{p}/layers` · `/summary` · `/summary/narrative` | Layers, card and verified prose |
+| GET | `/projects/{p}/flights` | Flights, report and index status, `chatAvailable` |
+| POST | `/projects/{p}/flights/{f}/report` | Replace the PDF of a flight (`flightCode`, `file`) |
+| GET | `/projects/{p}/flights/{f}/report/status` | Status, warnings, index and reason if there is no chat |
+| GET | `/projects/{p}/flights/{f}/report/pages/{n}` | Page of the confirmed PDF (chat citations) |
+| GET | `/projects/{p}/flights/{f}/image-results.geojson` · `/summary` · `/validation` | Points, figures, consistency |
+| PUT | `/projects/{p}/flights/{f}/layers/{slug}` | Link a layer to the flight |
+| POST | `/projects/{p}/flights/{f}/chat` | SSE chat: `session`, `sources`, `token`, `result`, `done`, `error` |
 
-Errores con el mismo contrato que el sistema Java:
-`{timestamp, status, error, message, details[]}`.
+Error contract: `{timestamp, status, error, message, details[]}`, with `message`
+in the language of the request.
 
-## Seguridad (lo que se conserva)
+## Security
 
-Cabeceras y CSP en todas las respuestas · CORS con lista explícita · cuota por
-IP (120/min) y cuota y cupo de subidas · tope de cuerpo con 413 legible ·
-firma de archivo por bytes, no por nombre · KMZ contra Zip Slip, bomba de
-descompresión y XXE · GeoTIFF leído solo por su encabezado (una bomba declarada
-no se descomprime) · sin SSRF (clientes sin redirecciones, `<href>` remoto
-rechazado) · aislamiento entre proyectos (vuelo ajeno = 404) · credencial de
-GeoServer de mínimo privilegio · errores 5xx sin detalle interno.
+Headers and CSP on every response · CORS with an explicit list · per-IP quota
+(120/min) and upload quota and slots · body cap with a readable 413 · file
+signature by bytes, not by name · KMZ against Zip Slip, decompression bombs and
+XXE · GeoTIFF read only by its header (a declared bomb is not decompressed) · no
+SSRF (clients without redirects, remote `<href>` rejected) · isolation between
+projects (a foreign flight = 404) · least privilege GeoServer credential · 5xx
+errors without internal detail.
 
-## Pruebas
+## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest      # 188 pruebas
-.\.venv\Scripts\lint-imports              # reglas de arquitectura
+.\.venv\Scripts\python.exe -m pytest      # 199 tests
+.\.venv\Scripts\lint-imports              # architecture rules
 ```
 
-| Archivo | Qué cubre |
+| File | What it covers |
 |---|---|
-| `test_numeros`, `test_parser_fixture`, `test_plantilla`, `test_filas`, `test_consistencia`, `test_generalizacion` | El parser, contra el PDF real y PDF sintéticos (traídos del `report-service`) |
-| `test_dominio.py` | Value objects, cifras, política de carga, UTM contra PROJ, coherencia, chat disponible, división política |
-| `test_archivos_geoespaciales.py` | GeoTIFF fabricados (UTM, sin SRC, índice, CRS de usuario, bomba declarada) y KMZ (mosaico, Zip Slip, XXE, href remoto, bomba, rotación) |
-| `test_conocimiento.py` | Troceado del PDF real y chat con dobles: sin contexto, verificado, cifra inventada, modelo caído |
-| `test_api.py` | De punta a punta sobre una base `pao_test` aislada (PostGIS + pgvector reales; GeoServer y Ollama simulados) |
+| `test_numbers`, `test_parser_fixture`, `test_template`, `test_rows`, `test_consistency`, `test_generalization` | The parser, against the real PDF and synthetic PDFs |
+| `test_domain.py` | Value objects, figures, upload policy, UTM against PROJ, consistency, chat availability, political division |
+| `test_i18n.py` | Language negotiation, catalog parity, translation, Spanish conjunctions, number formats |
+| `test_geospatial_files.py` | Built GeoTIFFs (UTM, no CRS, index, user CRS, declared bomb) and KMZs (mosaic, Zip Slip, XXE, remote href, bomb, rotation) |
+| `test_knowledge.py` | Cutting of the real PDF and chat with doubles: no context, verified, invented figure, model down, English answer |
+| `test_api.py` | End to end over an isolated `pao_test` database (real PostGIS + pgvector; GeoServer and Ollama doubled), in both languages |
 
-`test_api.py` se omite si PostgreSQL no está disponible.
+`test_api.py` is skipped if PostgreSQL is not available.

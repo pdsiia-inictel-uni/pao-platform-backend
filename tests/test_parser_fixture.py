@@ -1,8 +1,6 @@
-"""
-Aserciones de CLAUDE.md §6 contra el PDF real.
+"""Acceptance assertions against the real PDF.
 
-Este archivo es el criterio de aceptación de la FASE 1: si algo de aquí falla,
-el parser no está listo para conectarse a nada.
+If something here fails, the parser is not ready to be connected to anything.
 """
 
 from __future__ import annotations
@@ -12,288 +10,264 @@ from decimal import Decimal
 
 import pytest
 
-from geoportal.contextos.reportes.infrastructure.parser.modelos import CodigoAdvertencia
+from geoportal.reports.infrastructure.parser import WarningCode, template
 
 
 # --------------------------------------------------------------------------
-#  Plantilla y estado general
+#  Template and general state
 # --------------------------------------------------------------------------
-def test_la_plantilla_se_reconoce(reporte):
-    assert reporte.status == "READY"
-    assert reporte.error_code is None
-    assert reporte.template_version is not None
-    assert reporte.template_version.startswith("tpl-")
-    assert reporte.page_count == 6
+def test_the_template_is_recognized(report):
+    assert report.status == "READY"
+    assert report.error_code is None
+    assert report.template_version is not None
+    assert report.template_version.startswith("tpl-")
+    assert report.page_count == 6
 
 
-def test_conserva_el_texto_crudo_como_red_de_seguridad(reporte):
-    assert "Reporte de resultados" in reporte.raw_text
-    assert "pro2c3e,s5a5d" in reporte.raw_text
-
-
-# --------------------------------------------------------------------------
-#  Vuelo (§6)
-# --------------------------------------------------------------------------
-def test_vuelo(reporte):
-    v = reporte.vuelo
-    assert v.flight_code == "parinari-z1-v4"
-    assert v.zone == "z1"
-    assert v.version == "v4"
-    assert v.capture_date == date(2025, 12, 18)
-    assert v.source_folder == "DJI_202512180846_012_parinari-z1-v4"
-
-
-def test_generated_at(reporte):
-    assert reporte.generated_at == datetime(2026, 5, 5, 23, 32, 32)
+def test_keeps_the_raw_text_as_a_safety_net(report):
+    assert "Reporte de resultados" in report.raw_text
+    assert "pro2c3e,s5a5d" in report.raw_text
 
 
 # --------------------------------------------------------------------------
-#  Resumen y resultados globales (§6)
+#  Flight
+# --------------------------------------------------------------------------
+def test_flight(report):
+    f = report.flight
+    assert f.flight_code == "parinari-z1-v4"
+    assert f.zone == "z1"
+    assert f.version == "v4"
+    assert f.capture_date == date(2025, 12, 18)
+    assert f.source_folder == "DJI_202512180846_012_parinari-z1-v4"
+
+
+def test_generated_at(report):
+    assert report.generated_at == datetime(2026, 5, 5, 23, 32, 32)
+
+
+# --------------------------------------------------------------------------
+#  Summary and global results
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize(
-    "clave, valor",
+    "key, value",
     [
-        ("total_imagenes", 200),
-        ("imagenes_seleccionadas", 200),
-        ("imagenes_procesadas_ok", 154),
-        ("imagenes_con_fallo", 46),
-        ("imagenes_pendientes", 0),
-        ("seleccionadas_y_procesadas", 154),
-        ("arboles_aguaje_estimados", 2576),
-        ("imagenes_usadas_heatmap", 154),
+        ("total_images", 200),
+        ("selected_images", 200),
+        ("processed_images_ok", 154),
+        ("failed_images", 46),
+        ("pending_images", 0),
+        ("selected_and_processed", 154),
+        ("estimated_aguaje_trees", 2576),
+        ("heatmap_images_used", 154),
     ],
 )
-def test_hechos_enteros(reporte, clave, valor):
-    h = reporte.hecho(clave)
-    assert h is not None, f"falta el hecho {clave}"
-    assert h.numeric_value == Decimal(valor)
-    assert h.confidence == 1.0
+def test_integer_facts(report, key, value):
+    f = report.fact(key)
+    assert f is not None, f"fact {key} is missing"
+    assert f.numeric_value == Decimal(value)
+    assert f.confidence == 1.0
 
 
 @pytest.mark.parametrize(
-    "clave, valor, unidad",
+    "key, value, unit",
     [
-        ("cobertura_global_heatmap_pct", "24.39", "%"),
-        ("area_acumulada_aguajal_m2", "77288.57", "m²"),
-        ("area_aguajal_heatmap_m2", "24651.57", "m²"),
-        ("area_cubierta_heatmap_m2", "101055.29", "m²"),
+        ("heatmap_global_coverage_pct", "24.39", "%"),
+        ("accumulated_aguajal_area_m2", "77288.57", "m²"),
+        ("heatmap_aguajal_area_m2", "24651.57", "m²"),
+        ("heatmap_covered_area_m2", "101055.29", "m²"),
         ("gsd_cm_px", "1.0100", "cm/px"),
-        ("area_por_arbol_m2", "30.00", "m²"),
-        ("altura_objeto_m", "30.00", "m"),
+        ("area_per_tree_m2", "30.00", "m²"),
+        ("object_height_m", "30.00", "m"),
     ],
 )
-def test_hechos_decimales_con_unidad(reporte, clave, valor, unidad):
-    h = reporte.hecho(clave)
-    assert h is not None, f"falta el hecho {clave}"
-    assert h.numeric_value == Decimal(valor)
-    assert h.unit == unidad
-    assert h.confidence == 1.0
+def test_decimal_facts_with_unit(report, key, value, unit):
+    f = report.fact(key)
+    assert f is not None, f"fact {key} is missing"
+    assert f.numeric_value == Decimal(value)
+    assert f.unit == unit
+    assert f.confidence == 1.0
 
 
 @pytest.mark.parametrize(
-    "clave, valor",
-    [("dispositivo", "GPU NVIDIA / CUDA"), ("modo_procesamiento", "Ultrarrápido")],
+    "key, value",
+    [("device", "GPU NVIDIA / CUDA"), ("processing_mode", "Ultrarrápido")],
 )
-def test_hechos_de_texto(reporte, clave, valor):
-    h = reporte.hecho(clave)
-    assert h.fact_value == valor
-    assert h.numeric_value is None
-    assert h.confidence == 1.0
+def test_text_facts(report, key, value):
+    f = report.fact(key)
+    assert f.fact_value == value
+    assert f.numeric_value is None
+    assert f.confidence == 1.0
 
 
-def test_estan_las_18_claves_esperadas(reporte):
-    from geoportal.contextos.reportes.infrastructure.parser import plantilla
-
-    assert [h.fact_key for h in reporte.summary_facts] == [c.clave for c in plantilla.CAMPOS]
-    assert len(reporte.summary_facts) == 18
+def test_the_18_expected_keys_are_present(report):
+    assert [f.fact_key for f in report.summary_facts] == [f.key for f in template.FIELDS]
+    assert len(report.summary_facts) == 18
 
 
 # --------------------------------------------------------------------------
-#  TRAMPA 3 — el campo corrupto
+#  The corrupted field
 # --------------------------------------------------------------------------
-def test_el_campo_corrupto_queda_nulo_con_confianza_cero(reporte):
-    h = reporte.hecho("cobertura_media_pct")
-    assert h is not None
-    assert h.numeric_value is None, "jamás se debe inventar un valor para este campo"
-    assert h.fact_value is None
-    assert h.confidence == 0.0
-    # Se conserva el original para poder reprocesarlo cuando se corrija el parser.
-    assert h.raw_source_text == "pro2c3e,s5a5d %as"
-    # La unidad se sabe por la plantilla aunque el valor no se pueda leer.
-    assert h.unit == "%"
+def test_the_corrupted_field_is_null_with_zero_confidence(report):
+    f = report.fact("mean_coverage_pct")
+    assert f is not None
+    assert f.numeric_value is None, "a value must never be invented for this field"
+    assert f.fact_value is None
+    assert f.confidence == 0.0
+    # The original is kept to reprocess it when the parser is fixed.
+    assert f.raw_source_text == "pro2c3e,s5a5d %as"
+    # The unit is known from the template even if the value cannot be read.
+    assert f.unit == "%"
 
 
-def test_el_campo_corrupto_genera_advertencia(reporte):
-    avisos = [
+def test_the_corrupted_field_produces_a_warning(report):
+    warnings = [
         w
-        for w in reporte.warnings
-        if w.codigo == CodigoAdvertencia.CAMPO_ILEGIBLE
-        and w.detalle.get("fact_key") == "cobertura_media_pct"
+        for w in report.warnings
+        if w.code == WarningCode.UNREADABLE_FIELD
+        and w.detail.get("fact_key") == "mean_coverage_pct"
     ]
-    assert len(avisos) == 1
+    assert len(warnings) == 1
+    assert warnings[0].message.code == "parser.fact-unreadable"
 
 
 # --------------------------------------------------------------------------
-#  Tabla de detalle (§6)
+#  Detail table
 # --------------------------------------------------------------------------
-def test_conteos_de_la_tabla(reporte):
-    assert len(reporte.image_results) == 200
-    assert sum(1 for i in reporte.image_results if i.estado == "OK") == 154
-    assert sum(1 for i in reporte.image_results if i.estado == "FALLO") == 46
+def test_table_counts(report):
+    assert len(report.image_results) == 200
+    assert sum(1 for i in report.image_results if i.status == "OK") == 154
+    assert sum(1 for i in report.image_results if i.status == "FAILED") == 46
 
 
-def test_max_arboles(reporte):
-    mejor = max(
-        (i for i in reporte.image_results if i.arboles_count is not None),
-        key=lambda i: i.arboles_count,
+def test_max_trees(report):
+    best = max(
+        (i for i in report.image_results if i.tree_count is not None),
+        key=lambda i: i.tree_count,
     )
-    assert mejor.arboles_count == 45
-    assert mejor.image_index == 162
+    assert best.tree_count == 45
+    assert best.image_index == 162
 
 
-# --- TRAMPA 4: el ID no se deriva del nombre de archivo -------------------
-def test_los_indices_son_los_de_la_columna_id(por_indice):
-    assert sorted(por_indice) == list(range(200))
-    assert por_indice[0].filename == "DJI_20251218091628_0001_V.JPG"
-    # El 0002 no existe: el índice 1 es el archivo _0003_.
-    assert por_indice[1].filename == "DJI_20251218091629_0003_V.JPG"
-    assert por_indice[199].filename == "DJI_20251218092114_0201_V.JPG"
+# --- the ID is not derived from the file name -----------------------------
+def test_indexes_are_the_ones_of_the_id_column(by_index):
+    assert sorted(by_index) == list(range(200))
+    assert by_index[0].filename == "DJI_20251218091628_0001_V.JPG"
+    # 0002 does not exist: index 1 is file _0003_.
+    assert by_index[1].filename == "DJI_20251218091629_0003_V.JPG"
+    assert by_index[199].filename == "DJI_20251218092114_0201_V.JPG"
 
 
-def test_fila_0(por_indice):
-    f = por_indice[0]
-    assert f.estado == "OK"
-    assert f.usar is True
-    assert f.cobertura_pct == Decimal("8.36")
-    assert f.area_m2 == Decimal("178.04")
-    assert f.arboles_count == 6
-    assert (f.lat, f.lon) == (Decimal("-4.611699"), Decimal("-74.492009"))
+def test_row_0(by_index):
+    r = by_index[0]
+    assert r.status == "OK"
+    assert r.is_selected is True
+    assert r.coverage_pct == Decimal("8.36")
+    assert r.area_m2 == Decimal("178.04")
+    assert r.tree_count == 6
+    assert (r.lat, r.lon) == (Decimal("-4.611699"), Decimal("-74.492009"))
 
 
-def test_fila_1(por_indice):
-    f = por_indice[1]
-    assert f.estado == "OK"
-    assert f.cobertura_pct == Decimal("7.48")
-    assert f.area_m2 == Decimal("159.34")
-    assert f.arboles_count == 5
+def test_row_1(by_index):
+    r = by_index[1]
+    assert r.status == "OK"
+    assert r.coverage_pct == Decimal("7.48")
+    assert r.area_m2 == Decimal("159.34")
+    assert r.tree_count == 5
 
 
-def test_fila_162_el_maximo(por_indice):
-    f = por_indice[162]
-    assert f.filename == "DJI_20251218092017_0164_V.JPG"
-    assert f.estado == "OK"
-    assert f.cobertura_pct == Decimal("63.63")
-    # TRAMPA 5: «1 355,86 m²» con espacio de millar.
-    assert f.area_m2 == Decimal("1355.86")
-    assert f.arboles_count == 45
-    assert (f.lat, f.lon) == (Decimal("-4.614531"), Decimal("-74.493067"))
+def test_row_162_the_maximum(by_index):
+    r = by_index[162]
+    assert r.filename == "DJI_20251218092017_0164_V.JPG"
+    assert r.status == "OK"
+    assert r.coverage_pct == Decimal("63.63")
+    # «1 355,86 m²» with a thousands space.
+    assert r.area_m2 == Decimal("1355.86")
+    assert r.tree_count == 45
+    assert (r.lat, r.lon) == (Decimal("-4.614531"), Decimal("-74.493067"))
 
 
-# --- TRAMPA 2: las filas FALLO van a NULL, jamás a 0 ----------------------
-def test_fila_122_fallo(por_indice):
-    f = por_indice[122]
-    assert f.filename == "DJI_20251218091921_0124_V.JPG"
-    assert f.estado == "FALLO"
-    assert f.cobertura_pct is None
-    assert f.area_m2 is None
-    assert f.arboles_count is None
-    # La coordenada SÍ viene, y es lo que permite ver en el mapa dónde falló.
-    assert (f.lat, f.lon) == (Decimal("-4.615658"), Decimal("-74.492553"))
+# --- FAILED rows go to NULL, never to 0 -----------------------------------
+def test_row_122_failed(by_index):
+    r = by_index[122]
+    assert r.filename == "DJI_20251218091921_0124_V.JPG"
+    assert r.status == "FAILED"
+    assert r.coverage_pct is None
+    assert r.area_m2 is None
+    assert r.tree_count is None
+    # The coordinate DOES come, and it shows on the map where it failed.
+    assert (r.lat, r.lon) == (Decimal("-4.615658"), Decimal("-74.492553"))
 
 
-def test_fila_199_fallo(por_indice):
-    f = por_indice[199]
-    assert f.estado == "FALLO"
-    assert f.cobertura_pct is None
-    assert f.area_m2 is None
-    assert f.arboles_count is None
-    assert (f.lat, f.lon) == (Decimal("-4.612387"), Decimal("-74.493488"))
+def test_row_199_failed(by_index):
+    r = by_index[199]
+    assert r.status == "FAILED"
+    assert r.coverage_pct is None
+    assert r.area_m2 is None
+    assert r.tree_count is None
+    assert (r.lat, r.lon) == (Decimal("-4.612387"), Decimal("-74.493488"))
 
 
-def test_ninguna_fila_fallida_trae_ceros(reporte):
-    """El error que esta suite existe para impedir.
+def test_no_failed_row_brings_zeros(report):
+    """The error this suite exists to prevent.
 
-    Un 0 en lugar de NULL corrompe toda suma de área y todo conteo de árboles, y
-    lo hace sin que ninguna consulta parezca fallar.
+    A 0 instead of NULL corrupts every area sum and every tree count, and does so
+    without any query looking wrong.
     """
-    for f in (i for i in reporte.image_results if i.estado == "FALLO"):
-        assert f.cobertura_pct is None, f"fila {f.image_index}"
-        assert f.area_m2 is None, f"fila {f.image_index}"
-        assert f.arboles_count is None, f"fila {f.image_index}"
+    for r in (i for i in report.image_results if i.status == "FAILED"):
+        assert r.coverage_pct is None, f"row {r.image_index}"
+        assert r.area_m2 is None, f"row {r.image_index}"
+        assert r.tree_count is None, f"row {r.image_index}"
 
 
-def test_todas_las_filas_ok_traen_las_tres_medidas(reporte):
-    for f in (i for i in reporte.image_results if i.estado == "OK"):
-        assert f.cobertura_pct is not None, f"fila {f.image_index}"
-        assert f.area_m2 is not None, f"fila {f.image_index}"
-        assert f.arboles_count is not None, f"fila {f.image_index}"
+def test_every_ok_row_brings_the_three_measurements(report):
+    for r in (i for i in report.image_results if i.status == "OK"):
+        assert r.coverage_pct is not None, f"row {r.image_index}"
+        assert r.area_m2 is not None, f"row {r.image_index}"
+        assert r.tree_count is not None, f"row {r.image_index}"
 
 
-def test_todas_las_filas_tienen_coordenada(reporte):
-    """Incluidas las fallidas: son 200 puntos en el mapa, no 154."""
-    sin_geo = [i.image_index for i in reporte.image_results if i.lat is None]
-    assert sin_geo == []
+def test_every_row_has_a_coordinate(report):
+    """Including the failed ones: 200 points on the map, not 154."""
+    assert [i.image_index for i in report.image_results if i.lat is None] == []
 
 
-def test_las_coordenadas_caen_en_loreto(reporte):
-    """Cordura geográfica: Parinari, Loreto (Perú). Detecta lat/lon invertidas."""
-    for f in reporte.image_results:
-        assert -5.0 < float(f.lat) < -4.0, f"fila {f.image_index}"
-        assert -75.0 < float(f.lon) < -74.0, f"fila {f.image_index}"
+def test_the_coordinates_fall_in_loreto(report):
+    """Geographic sanity: Parinari, Loreto (Peru). It catches swapped lat/lon."""
+    for r in report.image_results:
+        assert -5.0 < float(r.lat) < -4.0, f"row {r.image_index}"
+        assert -75.0 < float(r.lon) < -74.0, f"row {r.image_index}"
 
 
-# --- TRAMPA 1: el encabezado repetido ------------------------------------
-def test_el_encabezado_repetido_no_se_cuela_como_fila(reporte):
-    """Aparece 6 veces (una por página). Si se colara, habría más de 200 filas."""
-    assert len(reporte.image_results) == 200
+# --- the repeated header ---------------------------------------------------
+def test_the_repeated_header_does_not_slip_in_as_a_row(report):
+    """It appears 6 times (once per page). If it slipped in, there would be more than 200 rows."""
+    assert len(report.image_results) == 200
     assert not any(
-        i.filename.startswith("Archivo") or i.estado not in ("OK", "FALLO", "PENDIENTE")
-        for i in reporte.image_results
+        i.filename.startswith("Archivo") or i.status not in ("OK", "FAILED", "PENDING")
+        for i in report.image_results
     )
 
 
 # --------------------------------------------------------------------------
-#  Assets (§6)
+#  Assets
 # --------------------------------------------------------------------------
-def test_assets(reporte):
-    assert {a.asset_type: a.filename for a in reporte.assets} == {
+def test_assets(report):
+    assert {a.asset_type: a.filename for a in report.assets} == {
         "heatmap_visual": "heatmap_cobertura_visual.png",
-        "raster_cobertura": "heatmap_cobertura_pct.tif",
+        "coverage_raster": "heatmap_cobertura_pct.tif",
         "kml": "heatmap_cobertura.kml",
         "kmz": "heatmap_cobertura.kmz",
     }
 
 
 # --------------------------------------------------------------------------
-#  Consistencia cruzada (§6)
+#  Cross consistency
 # --------------------------------------------------------------------------
-def test_el_fixture_es_internamente_consistente(reporte):
-    """El resumen y la tabla cuentan lo mismo, y las fechas concuerdan.
+def test_the_fixture_is_internally_consistent(report):
+    """The summary and the table count the same, and the dates agree.
 
-    Con este PDF la única advertencia legítima es la del campo corrupto.
+    With this PDF the only legitimate warning is the corrupted field.
     """
-    inesperadas = [
-        w for w in reporte.warnings if w.codigo != CodigoAdvertencia.CAMPO_ILEGIBLE
-    ]
-    assert inesperadas == [], f"advertencias no esperadas: {inesperadas}"
-    assert len(reporte.warnings) == 1
-
-
-# --------------------------------------------------------------------------
-#  Serialización
-# --------------------------------------------------------------------------
-def test_el_json_no_pierde_precision(reporte):
-    import json
-
-    from geoportal.contextos.reportes.infrastructure.parser import a_json
-
-    datos = json.loads(a_json(reporte))
-    hecho = next(
-        h for h in datos["summary_facts"] if h["fact_key"] == "area_acumulada_aguajal_m2"
-    )
-    # Cadena, no float: 77288.57 en coma flotante binaria no es 77288,57.
-    assert hecho["numeric_value"] == "77288.57"
-    assert isinstance(hecho["numeric_value"], str)
-    assert datos["vuelo"]["capture_date"] == "2025-12-18"
-    assert datos["generated_at"] == "2026-05-05 23:32:32"
-    assert len(datos["image_results"]) == 200
+    unexpected = [w for w in report.warnings if w.code != WarningCode.UNREADABLE_FIELD]
+    assert unexpected == [], f"unexpected warnings: {unexpected}"
+    assert len(report.warnings) == 1

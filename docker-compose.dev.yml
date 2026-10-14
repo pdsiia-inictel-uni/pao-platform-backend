@@ -1,22 +1,22 @@
 # =============================================================================
-#  Entorno de DESARROLLO — base de datos del backend Python.
+#  DEVELOPMENT environment — database of the Python backend.
 #
-#  Topología de desarrollo:
-#    · PostgreSQL + PostGIS + pgvector -> Docker, aquí (pao-db, puerto 5435)
-#    · GeoServer                       -> Docker, contenedor existente en :8080
-#    · Ollama (gemma4:e2b + embeddinggemma) -> Docker, contenedor existente en :11434
-#    · Backend FastAPI                 -> en el host (uvicorn, puerto 8000)
-#    · Frontend Angular                -> en el host (npm start, puerto 4200)
+#  Development topology:
+#    · PostgreSQL + PostGIS + pgvector       -> Docker, here (pao-db, port 5435)
+#    · GeoServer                             -> Docker, existing container on :8080
+#    · Ollama (gemma4:e2b + embeddinggemma)  -> Docker, existing container on :11434
+#    · FastAPI backend                       -> on the host (uvicorn, port 8000)
+#    · Angular frontend                      -> on the host (npm start, port 4200)
 #
-#  Puerto 5435: 5432/5433 los ocupan otros PostgreSQL del equipo y 5434 la base
-#  del sistema Java (aguajales-db-dev), que sigue intacta.
+#  Port 5435: 5432/5433 are taken by other PostgreSQL servers of the machine and
+#  5434 by the database of the Java system (aguajales-db-dev), which stays intact.
 #
-#  Uso:
+#  Usage:
 #    docker compose -f docker-compose.dev.yml up -d --build
 #
-#  `name: pao` es OBLIGATORIO: sin él, Compose toma el nombre de la carpeta
-#  («backend»), el mismo que el del proyecto Java, y al levantar este archivo
-#  recrearía el contenedor aguajales-db-dev (mismo proyecto, mismo servicio).
+#  `name: pao` is MANDATORY: without it, Compose takes the folder name
+#  («backend»), the same as the Java project's, and bringing this file up would
+#  recreate the aguajales-db-dev container (same project, same service).
 # =============================================================================
 name: pao
 
@@ -30,7 +30,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-pao}
       POSTGRES_USER: ${POSTGRES_USER:-pao}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD in .env}
     ports:
       - "${DB_PORT_HOST:-5435}:5432"
     volumes:

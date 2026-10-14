@@ -1,7 +1,7 @@
 [project]
 name = "geoportal"
 version = "1.0.0"
-description = "Geoportal de aguajales — backend (monolito modular, DDD) con búsqueda semántica sobre el reporte PDF"
+description = "Aguajal geoportal — backend (modular monolith, DDD) with semantic search over the PDF report"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -32,64 +32,68 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"geoportal.contextos.territorio.infrastructure" = ["datos/*.geojson.gz"]
+"geoportal.territory.infrastructure.geojson" = ["data/*.geojson.gz"]
+"geoportal.shared.infrastructure.i18n" = ["*.properties"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 markers = [
-    "db: necesita PostgreSQL (se omite si no está disponible)",
-    "ollama: necesita Ollama (se omite si no responde)",
+    "db: needs PostgreSQL (skipped if it is not available)",
+    "ollama: needs Ollama (skipped if it does not answer)",
 ]
 
 # -----------------------------------------------------------------------------
-#  Reglas de arquitectura (equivalente a ReglasDeArquitecturaTest de ArchUnit).
-#  `lint-imports` falla si una capa importa hacia fuera.
+#  Architecture rules. `lint-imports` fails if a layer imports outwards.
 # -----------------------------------------------------------------------------
 [tool.importlinter]
 root_package = "geoportal"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "El dominio no depende de frameworks ni de infraestructura"
+name = "The domain does not depend on frameworks or infrastructure"
 type = "forbidden"
 source_modules = [
-    "geoportal.compartido.domain",
-    "geoportal.contextos.catalogo.domain",
-    "geoportal.contextos.analisis.domain",
-    "geoportal.contextos.cargas.domain",
-    "geoportal.contextos.proyectos.domain",
-    "geoportal.contextos.reportes.domain",
-    "geoportal.contextos.territorio.domain",
-    "geoportal.contextos.conocimiento.domain",
+    "geoportal.shared.domain",
+    "geoportal.catalog.domain",
+    "geoportal.analysis.domain",
+    "geoportal.uploads.domain",
+    "geoportal.projects.domain",
+    "geoportal.reports.domain",
+    "geoportal.territory.domain",
+    "geoportal.knowledge.domain",
 ]
 forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL"]
 
 [[tool.importlinter.contracts]]
-name = "La aplicación no depende de frameworks"
+name = "The application layer does not depend on frameworks"
 type = "forbidden"
 source_modules = [
-    "geoportal.contextos.catalogo.application",
-    "geoportal.contextos.analisis.application",
-    "geoportal.contextos.cargas.application",
-    "geoportal.contextos.proyectos.application",
-    "geoportal.contextos.reportes.application",
-    "geoportal.contextos.conocimiento.application",
+    "geoportal.shared.application",
+    "geoportal.catalog.application",
+    "geoportal.analysis.application",
+    "geoportal.uploads.application",
+    "geoportal.geoservices.application",
+    "geoportal.projects.application",
+    "geoportal.reports.application",
+    "geoportal.knowledge.application",
 ]
 forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL"]
 
 [[tool.importlinter.contracts]]
-name = "Capas de cada contexto: interfaces > infrastructure > application > domain"
+name = "Layers of each bounded context: interfaces > infrastructure > application > domain"
 type = "layers"
 containers = [
-    "geoportal.contextos.catalogo",
-    "geoportal.contextos.analisis",
-    "geoportal.contextos.cargas",
-    "geoportal.contextos.proyectos",
-    "geoportal.contextos.reportes",
-    "geoportal.contextos.territorio",
-    "geoportal.contextos.conocimiento",
+    "geoportal.shared",
+    "geoportal.catalog",
+    "geoportal.analysis",
+    "geoportal.uploads",
+    "geoportal.geoservices",
+    "geoportal.projects",
+    "geoportal.reports",
+    "geoportal.territory",
+    "geoportal.knowledge",
 ]
-# Entre paréntesis: capas opcionales (territorio no tiene casos de uso propios).
+# In parentheses: optional layers (not every context has all four).
 layers = ["(interfaces)", "(infrastructure)", "(application)", "(domain)"]
 exhaustive = false

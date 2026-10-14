@@ -1,8 +1,8 @@
-"""API de punta a punta contra una base de datos de prueba aislada (`<base>_test`).
+"""End-to-end API against an isolated test database (`<database>_test`).
 
-Se usa PostgreSQL de verdad —PostGIS y pgvector incluidos—, y dobles solo para
-lo que está fuera del proceso: GeoServer (publicar) y Ollama (embeddings y
-redacción). Si la base no está disponible, se omite.
+Real PostgreSQL is used —PostGIS and pgvector included—, and doubles only for
+what lives outside the process: GeoServer (publish) and Ollama (embeddings and
+writing). If the database is not available, the module is skipped.
 """
 
 from __future__ import annotations
@@ -20,121 +20,121 @@ from .conftest import PARINARI_V4
 pytestmark = pytest.mark.db
 
 
-class _Publicador:
+class _Publisher:
     def __init__(self):
-        self.publicadas, self.retiradas = [], []
-        self.caido = False
+        self.published, self.withdrawn = [], []
+        self.down = False
 
-    def publicar(self, nombre, archivo, formato):
-        self.publicadas.append(nombre.cualificado)
+    def publish(self, name, file, format):
+        self.published.append(name.qualified)
 
-    def despublicar(self, nombre):
-        if self.caido:
-            from geoportal.compartido.application.excepciones import ServidorMapasNoDisponible
-            raise ServidorMapasNoDisponible("GeoServer no responde")
-        self.retiradas.append(nombre.cualificado)
+    def unpublish(self, name):
+        if self.down:
+            from geoportal.shared.application.exceptions import MapServerUnavailable
+            raise MapServerUnavailable("GeoServer does not answer")
+        self.withdrawn.append(name.qualified)
 
 
 class _Embeddings:
-    """Bolsa de palabras con hash: determinista y suficiente para que la
-    pregunta encuentre el fragmento que comparte sus palabras."""
+    """Hashed bag of words: deterministic and enough for the question to find
+    the fragment that shares its words."""
 
     @staticmethod
-    def _vector(texto: str) -> list[float]:
+    def _vector(text: str) -> list[float]:
         v = [0.0] * 768
-        for palabra in texto.lower().split():
-            v[int(hashlib.md5(palabra.encode()).hexdigest(), 16) % 768] += 1.0
-        norma = sum(x * x for x in v) ** 0.5 or 1.0
-        return [x / norma for x in v]
+        for word in text.lower().split():
+            v[int(hashlib.md5(word.encode()).hexdigest(), 16) % 768] += 1.0
+        norm = sum(x * x for x in v) ** 0.5 or 1.0
+        return [x / norm for x in v]
 
-    def de_documentos(self, fragmentos):
-        return [self._vector(f"{f.titulo} {f.texto}") for f in fragmentos]
+    def of_documents(self, fragments):
+        return [self._vector(f"{f.title} {f.text}") for f in fragments]
 
-    def de_consulta(self, pregunta):
-        return self._vector(pregunta)
+    def of_query(self, question):
+        return self._vector(question)
 
 
-class _Redactor:
-    def en_streaming(self, sistema, usuario):
-        yield "Según el reporte "
+class _Writer:
+    def stream(self, system, user):
+        yield "According to the report "
         yield "[F1]."
 
 
-class _Sincrono:
-    def lanzar(self, funcion, *argumentos):
-        funcion(*argumentos)
+class _Synchronous:
+    def submit(self, function, *arguments):
+        function(*arguments)
 
 
 @pytest.fixture(scope="module")
-def entorno(tmp_path_factory):
+def environment(tmp_path_factory):
     psycopg = pytest.importorskip("psycopg")
-    import geoportal  # noqa: F401 — libpq en Windows
-    from geoportal.compartido.infrastructure import db
-    from geoportal.compartido.infrastructure.config import Ajustes, ajustes
+    import geoportal  # noqa: F401 — libpq on Windows
+    from geoportal.shared.infrastructure import database
+    from geoportal.shared.infrastructure.configuration import Settings, settings
 
     try:
-        base = Ajustes()  # type: ignore[call-arg]
+        base = Settings()  # type: ignore[call-arg]
         url = base.database_url
-        nombre = url.rsplit("/", 1)[1].split("?")[0]
-        mantenimiento = url.rsplit("/", 1)[0] + "/postgres"
-        with psycopg.connect(mantenimiento, autocommit=True, connect_timeout=3) as conn:
-            conn.execute(f'DROP DATABASE IF EXISTS "{nombre}_test" WITH (FORCE)')
-            conn.execute(f'CREATE DATABASE "{nombre}_test"')
+        name = url.rsplit("/", 1)[1].split("?")[0]
+        maintenance = url.rsplit("/", 1)[0] + "/postgres"
+        with psycopg.connect(maintenance, autocommit=True, connect_timeout=3) as conn:
+            conn.execute(f'DROP DATABASE IF EXISTS "{name}_test" WITH (FORCE)')
+            conn.execute(f'CREATE DATABASE "{name}_test"')
     except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"PostgreSQL no disponible: {exc}")
+        pytest.skip(f"PostgreSQL not available: {exc}")
 
-    datos = tmp_path_factory.mktemp("datos")
-    anteriores = {k: os.environ.get(k) for k in
-                  ("DATABASE_URL", "APP_REPORTES_DIRECTORIO",
-                   "APP_RATE_LIMIT_HABILITADO")}
+    data = tmp_path_factory.mktemp("data")
+    previous = {k: os.environ.get(k) for k in
+                ("DATABASE_URL", "APP_REPORTS_DIRECTORY", "APP_RATE_LIMIT_ENABLED")}
     os.environ.update({
-        "DATABASE_URL": url.rsplit("/", 1)[0] + f"/{nombre}_test",
-        "APP_REPORTES_DIRECTORIO": str(datos / "reports"),
-        "APP_RATE_LIMIT_HABILITADO": "false",
+        "DATABASE_URL": url.rsplit("/", 1)[0] + f"/{name}_test",
+        "APP_REPORTS_DIRECTORY": str(data / "reports"),
+        "APP_RATE_LIMIT_ENABLED": "false",
     })
-    ajustes.cache_clear()
-    db.cerrar_pool()
+    settings.cache_clear()
+    database.close_pool()
 
     from alembic import command
     from alembic.config import Config
-    raiz = Path(__file__).resolve().parents[1]
-    configuracion = Config(str(raiz / "alembic.ini"))
-    configuracion.set_main_option("script_location", str(raiz / "migraciones"))
-    command.upgrade(configuracion, "head")
+    root = Path(__file__).resolve().parents[1]
+    configuration = Config(str(root / "alembic.ini"))
+    configuration.set_main_option("script_location", str(root / "migrations"))
+    command.upgrade(configuration, "head")
 
     from fastapi.testclient import TestClient
 
-    from geoportal import contenedor
-    from geoportal.main import crear_app
+    from geoportal import container
+    from geoportal.main import create_app
+    from geoportal.shared.domain.value_objects import LayerName, LayerSlug
 
-    contenedor.servicios.cache_clear()
-    s = contenedor.servicios()
-    publicador = _Publicador()
-    s.cargar_en_proyecto._cargar_ortofoto._publicador = publicador
-    from geoportal.compartido.domain.vo import NombreCapa, SlugCapa
+    container.services.cache_clear()
+    s = container.services()
+    publisher = _Publisher()
+    upload_layer = s.project_uploads._upload_layer
+    upload_layer._publisher = publisher
 
-    def retirar(slug, wms):
-        publicador.despublicar(NombreCapa.desde_cualificado(wms, "cargas"))
-        return s.cargar_en_proyecto._cargar_ortofoto._repositorio.eliminar(SlugCapa(slug))
+    def withdraw(slug, wms):
+        publisher.unpublish(LayerName.from_qualified(wms, "uploads"))
+        return upload_layer._repository.delete(LayerSlug(slug))
 
-    s.eliminar_proyecto._retirar_capa = retirar
-    s.gestion_de_reportes._tareas = _Sincrono()
-    s.indexar._embeddings = _Embeddings()
-    s.conversar._embeddings = _Embeddings()
-    s.conversar._redactor = _Redactor()
-    s.conversar._distancia_maxima = 1.0
+    s.delete_project._withdraw_layer = withdraw
+    s.reports._tasks = _Synchronous()
+    s.indexer._embeddings = _Embeddings()
+    s.chat._embeddings = _Embeddings()
+    s.chat._writer = _Writer()
+    s.chat._max_distance = 1.0
 
-    with TestClient(crear_app()) as cliente:
-        yield cliente, publicador, datos / "reports"
+    with TestClient(create_app()) as client:
+        yield client, publisher, data / "reports"
 
-    db.cerrar_pool()
-    contenedor.servicios.cache_clear()
-    for clave, valor in anteriores.items():
-        if valor is None:
-            os.environ.pop(clave, None)
+    database.close_pool()
+    container.services.cache_clear()
+    for key, value in previous.items():
+        if value is None:
+            os.environ.pop(key, None)
         else:
-            os.environ[clave] = valor
-    ajustes.cache_clear()
+            os.environ[key] = value
+    settings.cache_clear()
 
 
 def _geotiff() -> bytes:
@@ -152,119 +152,141 @@ def _geotiff() -> bytes:
     return b.getvalue()
 
 
-def _eventos(respuesta) -> list[tuple[str, dict]]:
-    eventos = []
-    for bloque in respuesta.text.strip().split("\n\n"):
-        lineas = dict(l.split(": ", 1) for l in bloque.splitlines())
-        eventos.append((lineas["event"], json.loads(lineas["data"])))
-    return eventos
+def _events(response) -> list[tuple[str, dict]]:
+    events = []
+    for block in response.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
 
 
-def test_flujo_completo(entorno):
-    c, publicador, reportes = entorno
-    A = "/api/v1/proyectos"
+SPANISH = {"Accept-Language": "es-PE,es;q=0.9"}
 
-    # --- proyectos ---------------------------------------------------------------
-    r = c.post(A, json={"nombre": "  "})
-    assert r.status_code == 400 and r.json()["message"] == "El proyecto necesita un nombre."
+
+def test_complete_flow(environment):
+    c, publisher, reports = environment
+    A = "/api/v1/projects"
+
+    # --- projects ----------------------------------------------------------------
+    r = c.post(A, json={"name": "  "})
+    assert r.status_code == 400 and r.json()["message"] == "The project needs a name."
+    assert r.headers["content-language"] == "en"
     assert r.headers["content-security-policy"].startswith("default-src 'none'")
-    p = c.post(A, json={"nombre": "Aguajales de Parinari"}).json()
+    r = c.post(A, json={"name": "  "}, headers=SPANISH)
+    assert r.json()["message"] == "El proyecto necesita un nombre."
+    assert r.headers["content-language"] == "es"
+    p = c.post(A, json={"name": "Aguajales de Parinari"}).json()
     assert p["slug"] == "aguajales-de-parinari"
-    assert c.post(A, json={"nombre": "Aguajales de Parinari"}).json()["slug"] == "aguajales-de-parinari-2"
-    otro = c.post(A, json={"nombre": "Otro proyecto"}).json()["id"]
+    assert c.post(A, json={"name": "Aguajales de Parinari"}).json()["slug"] == "aguajales-de-parinari-2"
+    other = c.post(A, json={"name": "Another project"}).json()["id"]
     pid = p["id"]
 
-    # --- vista previa ------------------------------------------------------------
-    r = c.post(f"{A}/{pid}/reportes/previsualizacion", files={"reporte": ("x.pdf", b"no soy un pdf")})
-    assert r.status_code == 400 and "no es un PDF" in r.json()["message"]
+    # --- preview -----------------------------------------------------------------
+    r = c.post(f"{A}/{pid}/reports/previews", files={"report": ("x.pdf", b"i am not a pdf")})
+    assert r.status_code == 400 and "is not a PDF" in r.json()["message"]
     pdf = PARINARI_V4.read_bytes()
-    previa = c.post(f"{A}/{pid}/reportes/previsualizacion",
-                    files={"reporte": ("reporte.pdf", pdf, "application/pdf")}).json()
-    assert previa["vuelo"]["codigo"] == "parinari-z1-v4" and previa["paginas"] == 6
-    assert previa["imagenes"] == {"total": 200, "ok": 154, "fallo": 46, "pendientes": 0}
-    assert any(not h["legible"] for h in previa["hechos"])
-    token = previa["token"]
-    png = c.get(f"{A}/{pid}/reportes/previsualizacion/{token}/paginas/2")
+    preview = c.post(f"{A}/{pid}/reports/previews",
+                     files={"report": ("report.pdf", pdf, "application/pdf")},
+                     headers=SPANISH).json()
+    assert preview["flight"]["code"] == "parinari-z1-v4" and preview["pages"] == 6
+    assert preview["images"] == {"total": 200, "ok": 154, "failed": 46, "pending": 0}
+    assert any(not f["readable"] for f in preview["facts"])
+    assert preview["facts"][0]["label"] == "Total de imágenes"
+    assert preview["notes"] == ["Al confirmar se registrará el vuelo «parinari-z1-v4» en este proyecto."]
+    assert all(isinstance(w["message"], str) for w in preview["warnings"])
+    token = preview["token"]
+    png = c.get(f"{A}/{pid}/reports/previews/{token}/pages/2")
     assert png.status_code == 200 and png.content[:4] == b"\x89PNG"
-    assert c.get(f"{A}/{otro}/reportes/previsualizacion/{token}").status_code == 404
-    assert c.get(f"{A}/{pid}/vuelos").json() == []  # la vista previa no registra nada
+    assert c.get(f"{A}/{other}/reports/previews/{token}").status_code == 404
+    assert c.get(f"{A}/{pid}/flights").json() == []  # the preview registers nothing
 
-    # --- confirmación, extracción e indexación (síncronas en la prueba) -----------------
-    conf = c.post(f"{A}/{pid}/reportes/previsualizacion/{token}/confirmar")
-    assert conf.status_code == 201 and conf.json()["vueloCreado"]
-    vid = conf.json()["vueloId"]
-    estado = c.get(f"{A}/{pid}/vuelos/{vid}/reporte/estado").json()
-    assert estado["status"] == "READY" and estado["indexStatus"] == "READY"
-    assert estado["chatDisponible"] and estado["fragmentCount"] > 200
-    assert c.post(f"{A}/{pid}/reportes/previsualizacion/{token}/confirmar").status_code == 404
-    assert c.get(f"{A}/{otro}/vuelos/{vid}/reporte/estado").status_code == 404
-    assert len(c.get(f"{A}/{pid}/vuelos/{vid}/resultados-imagen.geojson").json()["features"]) == 200
-    assert c.get(f"{A}/{pid}/vuelos/{vid}/reporte/paginas/1").status_code == 200
+    # --- confirmation, extraction and indexing (synchronous in the test) -------------
+    confirmed = c.post(f"{A}/{pid}/reports/previews/{token}/confirm")
+    assert confirmed.status_code == 201 and confirmed.json()["flightCreated"]
+    fid = confirmed.json()["flightId"]
+    status = c.get(f"{A}/{pid}/flights/{fid}/report/status").json()
+    assert status["status"] == "READY" and status["indexStatus"] == "READY"
+    assert status["chatAvailable"] and status["fragmentCount"] > 200
+    assert c.post(f"{A}/{pid}/reports/previews/{token}/confirm").status_code == 404
+    assert c.get(f"{A}/{other}/flights/{fid}/report/status").status_code == 404
+    assert len(c.get(f"{A}/{pid}/flights/{fid}/image-results.geojson").json()["features"]) == 200
+    assert c.get(f"{A}/{pid}/flights/{fid}/report/pages/1").status_code == 200
+    summary = c.get(f"{A}/{pid}/flights/{fid}/summary").json()
+    assert summary["facts"][0]["label"] == "Total images"
 
     # --- chat ----------------------------------------------------------------------
-    r = c.post(f"{A}/{pid}/vuelos/{vid}/chat", json={"pregunta": "árboles de aguaje estimados"})
+    r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "árboles de aguaje estimados"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
-    eventos = _eventos(r)
-    assert [n for n, _ in eventos] == ["session", "sources", "token", "token", "result", "done"]
-    resultado = eventos[-2][1]
-    assert resultado["verified"] and resultado["sources"][0]["ref"] == "F1"
-    assert c.post(f"{A}/{otro}/vuelos/{vid}/chat", json={"pregunta": "hola"}).status_code == 404
+    events = _events(r)
+    assert [n for n, _ in events] == ["session", "sources", "token", "token", "result", "done"]
+    result = events[-2][1]
+    assert result["verified"] and result["sources"][0]["ref"] == "F1"
+    assert c.post(f"{A}/{other}/flights/{fid}/chat", json={"question": "hello"}).status_code == 404
 
-    # --- sustituir el reporte archiva el anterior -------------------------------------
-    t2 = c.post(f"{A}/{pid}/reportes/previsualizacion",
-                files={"reporte": ("reporte.pdf", pdf, "application/pdf")}).json()
-    assert t2["vuelo"]["tieneReporte"] and t2["avisos"]
-    conf2 = c.post(f"{A}/{pid}/reportes/previsualizacion/{t2['token']}/confirmar").json()
-    assert conf2["reporte"]["archivoAnteriorArchivado"]
-    t3 = c.post(f"{A}/{pid}/reportes/previsualizacion",
-                files={"reporte": ("r.pdf", pdf, "application/pdf")}).json()["token"]
-    assert c.delete(f"{A}/{pid}/reportes/previsualizacion/{t3}").status_code == 204
-    assert c.get(f"{A}/{pid}/reportes/previsualizacion/{t3}").status_code == 404
+    # --- replacing the report archives the previous one ------------------------------
+    t2 = c.post(f"{A}/{pid}/reports/previews",
+                files={"report": ("report.pdf", pdf, "application/pdf")}).json()
+    assert t2["flight"]["hasReport"] and t2["notes"]
+    confirmed2 = c.post(f"{A}/{pid}/reports/previews/{t2['token']}/confirm").json()
+    assert confirmed2["report"]["archivedPreviousFile"]
+    t3 = c.post(f"{A}/{pid}/reports/previews",
+                files={"report": ("r.pdf", pdf, "application/pdf")}).json()["token"]
+    assert c.delete(f"{A}/{pid}/reports/previews/{t3}").status_code == 204
+    assert c.get(f"{A}/{pid}/reports/previews/{t3}").status_code == 404
 
-    # --- capa: se publica, se asocia al único vuelo y se retira con el proyecto ----------
-    r = c.post(f"{A}/{pid}/carga", files={"ortofoto": ("heatmap_cobertura_pct.tif", _geotiff())},
-               data={"tipo": "ORTOMOSAICO"})
+    # --- layer: published, linked to the only flight and withdrawn with the project ----
+    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("heatmap_cobertura_pct.tif", _geotiff())},
+               data={"type": "ORTHOMOSAIC"})
     assert r.status_code == 201, r.text
-    assert r.json()["vueloId"] == vid and publicador.publicadas
-    capas = c.get(f"{A}/{pid}/ortofotos").json()
-    assert capas[0]["codigoVuelo"] == "parinari-z1-v4" and capas[0]["bandas"] == 4
-    assert c.post(f"{A}/{pid}/carga", data={"tipo": "LIDAR"},
-                  files={"ortofoto": ("a.tif", _geotiff())}).status_code == 422
-    resumen = c.get(f"{A}/{pid}/resumen").json()
-    assert resumen["capas"] == 1 and resumen["chat"]["disponible"]
+    assert r.json()["flightId"] == fid and publisher.published
+    assert r.json()["layer"]["slug"].startswith("upload-")
+    layers = c.get(f"{A}/{pid}/layers", headers=SPANISH).json()
+    assert layers[0]["flightCode"] == "parinari-z1-v4" and layers[0]["bands"] == 4
+    assert layers[0]["productLabel"] == "Ortomosaico de dron"
+    assert c.post(f"{A}/{pid}/uploads", data={"type": "LIDAR"},
+                  files={"layer": ("a.tif", _geotiff())}).status_code == 422
+    project_summary = c.get(f"{A}/{pid}/summary").json()
+    assert project_summary["layers"] == 1 and project_summary["chat"]["available"]
+    assert "brings together 1 layer" in project_summary["text"]
+    assert "reúne 1 capa" in c.get(f"{A}/{pid}/summary", headers=SPANISH).json()["text"]
 
-    # --- eliminar: con GeoServer caído no se borra nada ----------------------------
-    assert (reportes / str(pid)).is_dir()
-    publicador.caido = True
+    # --- delete: with GeoServer down nothing is deleted -------------------------------
+    assert (reports / str(pid)).is_dir()
+    publisher.down = True
     r = c.delete(f"{A}/{pid}")
     assert r.status_code == 503
-    assert c.get(f"{A}/{pid}/ortofotos").json()  # el proyecto y su capa siguen intactos
-    publicador.caido = False
+    assert c.get(f"{A}/{pid}/layers").json()  # the project and its layer remain intact
+    publisher.down = False
 
-    # --- eliminar: TODO lo del proyecto desaparece --------------------------------------
-    borrado = c.delete(f"{A}/{pid}").json()
-    assert borrado["ortofotosRetiradas"] == 1 and publicador.retiradas
-    assert borrado["reportes"] == 1 and borrado["fragmentos"] > 200 and borrado["mensajesDeChat"] >= 2
-    assert borrado["pdfBorrados"] >= 2  # el vigente y el sustituido
-    assert not (reportes / str(pid)).exists()
+    # --- delete: EVERYTHING of the project disappears ---------------------------------
+    deleted = c.delete(f"{A}/{pid}").json()
+    assert deleted["withdrawnLayers"] == 1 and publisher.withdrawn
+    assert deleted["reports"] == 1 and deleted["fragments"] > 200 and deleted["chatMessages"] >= 2
+    assert deleted["deletedPdfs"] >= 2  # the current one and the replaced one
+    assert not (reports / str(pid)).exists()
     import psycopg
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        for tabla, columna in (("rag.fragmento", "project_id"), ("rag.report", "project_id"),
-                               ("rag.image_result", "project_id"), ("rag.summary_fact", "project_id"),
-                               ("rag.chat_session", "project_id"), ("vuelo", "proyecto_id"),
-                               ("carga", "proyecto_id")):
-            n = conn.execute(f"SELECT count(*) FROM {tabla} WHERE {columna} = %s", (pid,)).fetchone()[0]
-            assert n == 0, f"{tabla} conserva {n} fila(s) del proyecto"
+        for table, column in (("rag.fragments", "project_id"), ("rag.reports", "project_id"),
+                              ("rag.image_results", "project_id"),
+                              ("rag.summary_facts", "project_id"),
+                              ("rag.chat_sessions", "project_id"), ("flights", "project_id"),
+                              ("uploads", "project_id")):
+            n = conn.execute(f"SELECT count(*) FROM {table} WHERE {column} = %s", (pid,)).fetchone()[0]
+            assert n == 0, f"{table} keeps {n} row(s) of the project"
     assert c.delete(f"{A}/{pid}").status_code == 404
 
 
-def test_cuerpo_demasiado_grande_y_errores(entorno):
-    c, _, _ = entorno
-    r = c.post("/api/v1/proyectos/1/reportes/previsualizacion", content=b"x" * 10,
+def test_body_too_large_and_errors(environment):
+    c, _, _ = environment
+    r = c.post("/api/v1/projects/1/reports/previews", content=b"x" * 10,
                headers={"Content-Length": str(500 * 1024 * 1024),
                         "Content-Type": "multipart/form-data; boundary=x"})
-    assert r.status_code == 413 and "tamaño máximo" in r.json()["message"]
-    assert c.get("/api/v1/capas/NO-VALIDO").status_code == 400
-    assert c.get("/api/v1/capas/no-existe").json()["status"] == 404
-    assert c.put("/api/v1/proyectos/1").status_code == 405
-    assert c.get("/api/v1/capas/carga-x/pixel", params={"lon": "abc", "lat": 0}).json()["details"]
+    assert r.status_code == 413 and "maximum allowed size" in r.json()["message"]
+    r = c.post("/api/v1/projects/1/reports/previews", content=b"x" * 10,
+               headers={"Content-Length": str(500 * 1024 * 1024), **SPANISH,
+                        "Content-Type": "multipart/form-data; boundary=x"})
+    assert "tamaño máximo" in r.json()["message"]
+    assert c.get("/api/v1/layers/NOT-VALID").status_code == 400
+    assert c.get("/api/v1/layers/does-not-exist").json()["status"] == 404
+    assert c.put("/api/v1/projects/1").status_code == 405
+    assert c.get("/api/v1/layers/upload-x/pixel", params={"lon": "abc", "lat": 0}).json()["details"]

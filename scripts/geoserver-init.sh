@@ -1,235 +1,211 @@
 #!/usr/bin/env bash
-# Copiado del backend Java. Uso con el .env de este proyecto:
-#   set -a; . ./.env; set +a
-#   GEOSERVER_PASSWORD="$APP_GEOSERVER_PASSWORD" PASSWORD_CARGAS="$APP_CARGA_GEOSERVER_PASSWORD" ./scripts/geoserver-init.sh
 # =============================================================================
-#  Inicializa GeoServer para el geoportal de aguajales: crea el workspace que
-#  el backend usa para consultar las ortofotos.
+#  Initializes GeoServer for the aguajal geoportal:
+#    · the workspace of the curated catalog (default 'inictel');
+#    · the workspace of the uploaded layers (default 'uploads') and its least
+#      privilege publishing account.
 #
-#  Adaptado del script del proyecto guía (GeoPortal/scripts/geoserver-init.sh).
-#  Cambios: workspace por defecto 'inictel' y verificación adicional de que el
-#  servicio WMS responde, que es el que realmente usa este sistema.
-#
-#  Uso:
-#    GEOSERVER_URL=http://localhost:8080/geoserver \
-#    GEOSERVER_USER=admin GEOSERVER_PASSWORD=*** \
-#    ./scripts/geoserver-init.sh
+#  Usage with the .env of this project:
+#    set -a; . ./.env; set +a
+#    GEOSERVER_PASSWORD="$APP_GEOSERVER_PASSWORD" \
+#    UPLOADS_PASSWORD="$APP_UPLOAD_GEOSERVER_PASSWORD" ./scripts/geoserver-init.sh
 # =============================================================================
 GEOSERVER_URL="${GEOSERVER_URL:-http://localhost:8080/geoserver}"
 GEOSERVER_USER="${GEOSERVER_USER:-admin}"
-GEOSERVER_PASSWORD="${GEOSERVER_PASSWORD:?Defina GEOSERVER_PASSWORD}"
+GEOSERVER_PASSWORD="${GEOSERVER_PASSWORD:?Define GEOSERVER_PASSWORD}"
 WORKSPACE="${WORKSPACE:-inictel}"
 
-# ---- Fase 5: workspace y credencial de las cargas anónimas ------------------
-# Workspace SEPARADO del catálogo curado. La cuenta que publica las ortofotos
-# subidas por desconocidos solo tiene permiso aquí, de modo que comprometer esa
-# ruta no da acceso a las capas oficiales.
-WORKSPACE_CARGAS="${WORKSPACE_CARGAS:-cargas}"
-USUARIO_CARGAS="${USUARIO_CARGAS:-cargas_publicador}"
-PASSWORD_CARGAS="${PASSWORD_CARGAS:-}"
+# ---- Workspace and credential of the anonymous uploads -----------------------
+# A workspace SEPARATE from the curated catalog. The account that publishes the
+# orthophotos uploaded by strangers only has permission here, so compromising
+# that path gives no access to the official layers.
+UPLOADS_WORKSPACE="${UPLOADS_WORKSPACE:-uploads}"
+UPLOADS_USER="${UPLOADS_USER:-uploads_publisher}"
+UPLOADS_PASSWORD="${UPLOADS_PASSWORD:-}"
 
-# Las reglas de acceso de GeoServer se expresan sobre ROLES, nunca sobre nombres
-# de usuario. Poner el usuario directamente en la regla no da error: crea una
-# regla que no casa con nadie, de modo que el permiso simplemente no existe y el
-# fallo aparece mucho después, como un 403 al publicar.
-ROL_CARGAS="${ROL_CARGAS:-CARGAS}"
+# GeoServer access rules are expressed over ROLES, never over user names.
+# Putting the user directly in the rule gives no error: it creates a rule that
+# matches nobody, so the permission simply does not exist and the failure shows
+# up much later, as a 403 when publishing.
+UPLOADS_ROLE="${UPLOADS_ROLE:-UPLOADS}"
 
 set -euo pipefail
 
 # -----------------------------------------------------------------------------
-#  `curl -s -o /dev/null` sale con código 0 aunque el servidor conteste 500, así
-#  que encadenar `&& echo "hecho"` informa de un éxito que no ocurrió. Esta
-#  función devuelve el código HTTP para poder comprobarlo de verdad.
+#  `curl -s -o /dev/null` exits with code 0 even when the server answers 500, so
+#  chaining `&& echo "done"` reports a success that did not happen. This
+#  function returns the HTTP code so it can really be checked.
 # -----------------------------------------------------------------------------
-peticion() {
-  local metodo="$1"; local ruta="$2"; local cuerpo="${3:-}"
-  if [ -n "$cuerpo" ]; then
+request() {
+  local method="$1"; local path="$2"; local body="${3:-}"
+  if [ -n "$body" ]; then
     curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-      -X "$metodo" -H "Content-Type: application/json" -d "$cuerpo" "${GEOSERVER_URL}${ruta}"
+      -X "$method" -H "Content-Type: application/json" -d "$body" "${GEOSERVER_URL}${path}"
   else
     curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-      -X "$metodo" "${GEOSERVER_URL}${ruta}"
+      -X "$method" "${GEOSERVER_URL}${path}"
   fi
 }
 
-echo "Esperando a que GeoServer responda en ${GEOSERVER_URL} ..."
+create_workspace() {
+  local name="$1" code
+  code=$(request POST /rest/workspaces "{\"workspace\":{\"name\":\"${name}\"}}")
+  case "$code" in
+    201) echo "Workspace '${name}' created." ;;
+    409) echo "Workspace '${name}' already existed (OK)." ;;
+    *)   echo "ERROR: HTTP $code when creating workspace '${name}'." >&2; exit 1 ;;
+  esac
+}
+
+echo "Waiting for GeoServer to answer at ${GEOSERVER_URL} ..."
 for _ in $(seq 1 60); do
   code=$(curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
     "${GEOSERVER_URL}/rest/about/version.json" || true)
-  [ "$code" = "200" ] && { echo "GeoServer listo."; break; }
+  [ "$code" = "200" ] && { echo "GeoServer ready."; break; }
   sleep 5
 done
 
-echo "Creando workspace '${WORKSPACE}' (si no existe)..."
-code=$(curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-  -XPOST -H "Content-Type: application/json" \
-  -d "{\"workspace\":{\"name\":\"${WORKSPACE}\"}}" \
-  "${GEOSERVER_URL}/rest/workspaces")
-
-case "$code" in
-  201) echo "Workspace '${WORKSPACE}' creado." ;;
-  409) echo "Workspace '${WORKSPACE}' ya existía (OK)." ;;
-  *)   echo "ERROR: respuesta HTTP $code al crear el workspace." >&2; exit 1 ;;
-esac
-
-# =============================================================================
-#  FASE 5 — Workspace de cargas anónimas y su credencial de mínimo privilegio
-# =============================================================================
+create_workspace "${WORKSPACE}"
 echo
-echo "Creando workspace de cargas '${WORKSPACE_CARGAS}' (si no existe)..."
-code=$(curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-  -XPOST -H "Content-Type: application/json" \
-  -d "{\"workspace\":{\"name\":\"${WORKSPACE_CARGAS}\"}}" \
-  "${GEOSERVER_URL}/rest/workspaces")
+create_workspace "${UPLOADS_WORKSPACE}"
 
-case "$code" in
-  201) echo "Workspace '${WORKSPACE_CARGAS}' creado." ;;
-  409) echo "Workspace '${WORKSPACE_CARGAS}' ya existía (OK)." ;;
-  *)   echo "ERROR: respuesta HTTP $code al crear el workspace de cargas." >&2; exit 1 ;;
-esac
-
-if [ -n "${PASSWORD_CARGAS}" ]; then
+if [ -n "${UPLOADS_PASSWORD}" ]; then
   echo
-  echo "Creando el usuario '${USUARIO_CARGAS}'..."
-  code=$(curl -s -o /dev/null -w "%{http_code}" -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-    -XPOST -H "Content-Type: application/json" \
-    -d "{\"user\":{\"userName\":\"${USUARIO_CARGAS}\",\"password\":\"${PASSWORD_CARGAS}\",\"enabled\":true}}" \
-    "${GEOSERVER_URL}/rest/security/usergroup/users")
-
+  echo "Creating user '${UPLOADS_USER}'..."
+  code=$(request POST /rest/security/usergroup/users \
+    "{\"user\":{\"userName\":\"${UPLOADS_USER}\",\"password\":\"${UPLOADS_PASSWORD}\",\"enabled\":true}}")
   case "$code" in
-    201) echo "Usuario '${USUARIO_CARGAS}' creado." ;;
-    *)   echo "AVISO: HTTP $code al crear el usuario (puede que ya existiera)." >&2 ;;
+    201) echo "User '${UPLOADS_USER}' created." ;;
+    *)   echo "WARNING: HTTP $code when creating the user (it may already exist)." >&2 ;;
   esac
 
   # -------------------------------------------------------------------------
-  #  El ROL. Las reglas de acceso se expresan sobre roles, así que sin este paso
-  #  el usuario existe pero ninguna regla puede referirse a él.
+  #  The ROLE. Access rules are expressed over roles, so without this step the
+  #  user exists but no rule can refer to it.
+  #
+  #  When re-run, GeoServer answers 404 to the creation of something that
+  #  already exists. So the code is not judged: the resulting STATE is checked,
+  #  which is the only thing that matters and the only idempotent one.
   # -------------------------------------------------------------------------
-  #  Al reejecutar, GeoServer contesta 404 a la creación de algo que ya existe.
-  #  Por eso no se juzga por el código: se comprueba el ESTADO resultante, que
-  #  es lo único que importa y lo único idempotente.
-  echo "Creando el rol '${ROL_CARGAS}' y asignándoselo a '${USUARIO_CARGAS}'..."
-  peticion POST "/rest/security/roles/role/${ROL_CARGAS}" > /dev/null
-  peticion POST "/rest/security/roles/role/${ROL_CARGAS}/user/${USUARIO_CARGAS}" > /dev/null
+  echo "Creating role '${UPLOADS_ROLE}' and assigning it to '${UPLOADS_USER}'..."
+  request POST "/rest/security/roles/role/${UPLOADS_ROLE}" > /dev/null
+  request POST "/rest/security/roles/role/${UPLOADS_ROLE}/user/${UPLOADS_USER}" > /dev/null
 
   if curl -s -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
-       "${GEOSERVER_URL}/rest/security/roles/user/${USUARIO_CARGAS}.json" \
-       | grep -q "\"${ROL_CARGAS}\""; then
-    echo "Rol '${ROL_CARGAS}' asignado."
+       "${GEOSERVER_URL}/rest/security/roles/user/${UPLOADS_USER}.json" \
+       | grep -q "\"${UPLOADS_ROLE}\""; then
+    echo "Role '${UPLOADS_ROLE}' assigned."
   else
-    echo "ERROR: '${USUARIO_CARGAS}' no tiene el rol '${ROL_CARGAS}'." >&2
+    echo "ERROR: '${UPLOADS_USER}' does not have role '${UPLOADS_ROLE}'." >&2
     exit 1
   fi
 
   # -------------------------------------------------------------------------
-  #  Reglas de CAPAS (layers.properties). Gobiernan WMS/WFS, no la API REST.
+  #  LAYER rules (layers.properties). They govern WMS/WFS, not the REST API.
   #
-  #  El cuerpo va como mapa JSON PLANO. Envolverlo en {"rules":{...}} —como
-  #  hacía la versión anterior de este script— provoca un ClassCastException
-  #  dentro de GeoServer y devuelve HTTP 500 sin aplicar nada.
+  #  The body goes as a FLAT JSON map: wrapping it in {"rules":{...}} causes a
+  #  ClassCastException inside GeoServer and returns HTTP 500 applying nothing.
+  #
+  #  ONE RULE PER REQUEST, not all of them in a batch. GeoServer treats the body
+  #  as a whole: POST returns 409 if ANY of the rules already exists, and PUT
+  #  returns 409 if ANY is missing. With a mixed batch —the normal case when
+  #  re-running— no verb can succeed. One by one, every rule always falls in one
+  #  of the two cases and the whole converges to the desired state.
   # -------------------------------------------------------------------------
-  #  UNA REGLA POR PETICIÓN, y no las cuatro en un lote. GeoServer trata el
-  #  cuerpo como un todo: POST devuelve 409 si YA EXISTE cualquiera de las
-  #  reglas enviadas, y PUT devuelve 409 si FALTA cualquiera. Con un lote mixto
-  #  —lo normal al reejecutar— ningún verbo puede tener éxito, y el paso se
-  #  vuelve irrepetible. De una en una, cada regla cae siempre en uno de los dos
-  #  casos y el conjunto converge al estado deseado.
-  aplicar_regla_capa() {
-    local recurso="$1" rol="$2" cuerpo code
-    cuerpo="{\"${recurso}\":\"${rol}\"}"
-    code=$(peticion POST /rest/security/acl/layers "$cuerpo")
-    [ "$code" = "409" ] && code=$(peticion PUT /rest/security/acl/layers "$cuerpo")
+  apply_layer_rule() {
+    local resource="$1" role="$2" body code
+    body="{\"${resource}\":\"${role}\"}"
+    code=$(request POST /rest/security/acl/layers "$body")
+    [ "$code" = "409" ] && code=$(request PUT /rest/security/acl/layers "$body")
     case "$code" in
-      200|201) echo "  ${recurso} -> ${rol}" ;;
-      *)       echo "ERROR: HTTP $code en la regla ${recurso}." >&2; return 1 ;;
+      200|201) echo "  ${resource} -> ${role}" ;;
+      *)       echo "ERROR: HTTP $code in rule ${resource}." >&2; return 1 ;;
     esac
   }
 
-  echo "Aplicando reglas de acceso a capas..."
-  aplicar_regla_capa "${WORKSPACE_CARGAS}.*.w" "${ROL_CARGAS}"
-  aplicar_regla_capa "${WORKSPACE_CARGAS}.*.a" "${ROL_CARGAS}"
-  aplicar_regla_capa "${WORKSPACE}.*.w"        "ADMIN"
-  aplicar_regla_capa "${WORKSPACE}.*.a"        "ADMIN"
+  echo "Applying layer access rules..."
+  apply_layer_rule "${UPLOADS_WORKSPACE}.*.w" "${UPLOADS_ROLE}"
+  apply_layer_rule "${UPLOADS_WORKSPACE}.*.a" "${UPLOADS_ROLE}"
+  apply_layer_rule "${WORKSPACE}.*.w"         "ADMIN"
+  apply_layer_rule "${WORKSPACE}.*.a"         "ADMIN"
 
   # -------------------------------------------------------------------------
-  #  Reglas de la API REST (rest.properties). SON UNA COSA DISTINTA de las
-  #  anteriores, y son las que de verdad deciden si el backend puede publicar:
-  #  publicar es un PUT a /rest/workspaces/.../file.geotiff, no una operación
-  #  WMS. Con las reglas de capas puestas y estas no, la publicación da 403.
+  #  REST API rules (rest.properties). They ARE A DIFFERENT THING from the ones
+  #  above, and they are the ones that really decide whether the backend can
+  #  publish: publishing is a PUT to /rest/workspaces/.../file.geotiff, not a WMS
+  #  operation. With the layer rules in place and not these, publishing gives 403.
   #
-  #  Este paso NO puede hacerse de forma fiable por la API, porque el orden de
-  #  las reglas decide cuál se aplica (la PRIMERA que casa, no la más
-  #  específica) y el endpoint escribe sobre un mapa, añadiendo al final. Por
-  #  eso aquí solo se COMPRUEBA, y si falla se indica exactamente qué escribir.
+  #  This step CANNOT be done reliably through the API, because the order of the
+  #  rules decides which one applies (the FIRST that matches, not the most
+  #  specific one) and the endpoint writes over a map, appending at the end. So
+  #  here it is only CHECKED, and if it fails exactly what to write is shown.
   # -------------------------------------------------------------------------
-  echo "Comprobando el acceso REST de '${USUARIO_CARGAS}'..."
-  code=$(curl -s -o /dev/null -w "%{http_code}" -u "${USUARIO_CARGAS}:${PASSWORD_CARGAS}" \
+  echo "Checking the REST access of '${UPLOADS_USER}'..."
+  code=$(curl -s -o /dev/null -w "%{http_code}" -u "${UPLOADS_USER}:${UPLOADS_PASSWORD}" \
     -XPOST -H "Content-Type: application/json" \
-    -d "{\"coverageStore\":{\"name\":\"__comprobacion_acl\",\"type\":\"GeoTIFF\",\"enabled\":true,\"workspace\":\"${WORKSPACE_CARGAS}\"}}" \
-    "${GEOSERVER_URL}/rest/workspaces/${WORKSPACE_CARGAS}/coveragestores")
+    -d "{\"coverageStore\":{\"name\":\"__acl_check\",\"type\":\"GeoTIFF\",\"enabled\":true,\"workspace\":\"${UPLOADS_WORKSPACE}\"}}" \
+    "${GEOSERVER_URL}/rest/workspaces/${UPLOADS_WORKSPACE}/coveragestores")
 
   if [ "$code" = "201" ]; then
-    curl -s -o /dev/null -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" -XDELETE \
-      "${GEOSERVER_URL}/rest/workspaces/${WORKSPACE_CARGAS}/coveragestores/__comprobacion_acl?recurse=true"
-    echo "Acceso REST correcto: '${USUARIO_CARGAS}' puede publicar en '${WORKSPACE_CARGAS}'."
+    request DELETE "/rest/workspaces/${UPLOADS_WORKSPACE}/coveragestores/__acl_check?recurse=true" > /dev/null
+    echo "REST access correct: '${UPLOADS_USER}' can publish in '${UPLOADS_WORKSPACE}'."
   else
-    cat >&2 <<AVISO
+    cat >&2 <<NOTICE
 
   ============================================================================
-  FALTA UN PASO MANUAL: HTTP ${code} al intentar publicar como
-  '${USUARIO_CARGAS}'. Mientras no se corrija, TODA subida de ortofoto fallará.
+  A MANUAL STEP IS MISSING: HTTP ${code} when trying to publish as
+  '${UPLOADS_USER}'. Until it is fixed, EVERY orthophoto upload will fail.
 
-  Editar security/rest.properties del data_dir de GeoServer y dejarlo así,
-  RESPETANDO EL ORDEN (se aplica la primera regla que casa):
+  Edit security/rest.properties of the GeoServer data_dir and leave it like
+  this, RESPECTING THE ORDER (the first matching rule applies):
 
-    /rest/workspaces/${WORKSPACE_CARGAS}/coveragestores/**;GET,POST,PUT,DELETE=${ROL_CARGAS},ADMIN
+    /rest/workspaces/${UPLOADS_WORKSPACE}/coveragestores/**;GET,POST,PUT,DELETE=${UPLOADS_ROLE},ADMIN
     /**;GET=ADMIN
     /**;POST,DELETE,PUT=ADMIN
 
-  Tres cosas que parecen detalles y no lo son:
-    · la ruta lleva el prefijo /rest; sin él, el patrón no casa con nada;
-    · la regla específica va ARRIBA, o no llega a evaluarse;
-    · el patrón termina en /coveragestores/**, no en el workspace: con
-      /${WORKSPACE_CARGAS}/** esta cuenta podría BORRAR EL WORKSPACE ENTERO.
+  Three things that look like details and are not:
+    · the path has the /rest prefix; without it, the pattern matches nothing;
+    · the specific rule goes ON TOP, or it is never evaluated;
+    · the pattern ends in /coveragestores/**, not in the workspace: with
+      /${UPLOADS_WORKSPACE}/** this account could DELETE THE WHOLE WORKSPACE.
 
-  Con GeoServer en Docker:
-    docker exec -i <contenedor> sh -c 'cat > /opt/geoserver/data_dir/security/rest.properties'
-    docker restart <contenedor>
+  With GeoServer in Docker (the file is only read at startup):
+    docker exec -i <container> sh -c 'cat > /opt/geoserver_data/security/rest.properties'
+    docker restart <container>
   ============================================================================
 
-AVISO
+NOTICE
   fi
 
   echo
-  echo "Ponga estas variables en el .env del backend:"
-  echo "  APP_CARGA_WORKSPACE=${WORKSPACE_CARGAS}"
-  echo "  APP_CARGA_GEOSERVER_USER=${USUARIO_CARGAS}"
-  echo "  APP_CARGA_GEOSERVER_PASSWORD=<la que acaba de definir>"
+  echo "Put these variables in the .env of the backend:"
+  echo "  APP_UPLOAD_WORKSPACE=${UPLOADS_WORKSPACE}"
+  echo "  APP_UPLOAD_GEOSERVER_USER=${UPLOADS_USER}"
+  echo "  APP_UPLOAD_GEOSERVER_PASSWORD=<the one you just defined>"
 else
   echo
-  echo "AVISO: no se definió PASSWORD_CARGAS, así que no se creó el usuario de" >&2
-  echo "       publicación. En DESARROLLO puede reutilizarse la cuenta de" >&2
-  echo "       administrador, pero en PRODUCCIÓN eso significa que una petición" >&2
-  echo "       anónima acaba ejerciendo credenciales de administrador sobre" >&2
-  echo "       GeoServer. Vuelva a ejecutar con:" >&2
-  echo "         PASSWORD_CARGAS='...' ./scripts/geoserver-init.sh" >&2
+  echo "WARNING: UPLOADS_PASSWORD was not defined, so the publishing user was" >&2
+  echo "         not created. In DEVELOPMENT the administrator account can be" >&2
+  echo "         reused, but in PRODUCTION that means an anonymous request ends" >&2
+  echo "         up using administrator credentials on GeoServer. Run again with:" >&2
+  echo "           UPLOADS_PASSWORD='...' ./scripts/geoserver-init.sh" >&2
 fi
 
 # -----------------------------------------------------------------------------
-#  Verificación: listar las capas publicadas y su nombre real.
-#  Estos son los valores que hay que registrar en la tabla capa_raster
-#  (columnas workspace y nombre_capa). No se inventan: se leen de aquí.
+#  Check: list the published layers and their real name. These are the values
+#  to register in the raster_layers table (columns workspace and layer_name).
+#  They are not invented: they are read from here.
 # -----------------------------------------------------------------------------
 echo
-echo "Capas disponibles en el workspace '${WORKSPACE}':"
+echo "Layers available in workspace '${WORKSPACE}':"
 curl -s -u "${GEOSERVER_USER}:${GEOSERVER_PASSWORD}" \
   "${GEOSERVER_URL}/rest/workspaces/${WORKSPACE}/layers.json" \
-  | grep -o '"name":"[^"]*"' || echo "  (ninguna todavía)"
+  | grep -o '"name":"[^"]*"' || echo "  (none yet)"
 
 echo
-echo "Comprobando que el servicio WMS responde..."
+echo "Checking that the WMS service answers..."
 code=$(curl -s -o /dev/null -w "%{http_code}" \
   "${GEOSERVER_URL}/wms?service=WMS&version=1.1.1&request=GetCapabilities")
-[ "$code" = "200" ] && echo "WMS OK." || echo "AVISO: WMS devolvió HTTP $code" >&2
+[ "$code" = "200" ] && echo "WMS OK." || echo "WARNING: WMS returned HTTP $code" >&2
 
-echo "Listo."
+echo "Done."
