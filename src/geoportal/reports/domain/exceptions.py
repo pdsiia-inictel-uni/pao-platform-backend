@@ -9,6 +9,13 @@ class ReportRejected(InvalidRequest):
     """The PDF is not accepted (not a PDF, empty, too large, unknown template)."""
 
 
+class ReportAlreadyUploaded(Conflict):
+    """A project has a single PDF report."""
+
+    def __init__(self) -> None:
+        super().__init__("report.already-uploaded")
+
+
 class FlightNotFound(ResourceNotFound):
     ...
 

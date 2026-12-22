@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from geoportal.shared.domain.exceptions import QuotaExceeded, RejectedInput, ResourceNotFound
+from geoportal.shared.domain.exceptions import (
+    Conflict,
+    QuotaExceeded,
+    RejectedInput,
+    ResourceNotFound,
+)
 
 
 class VectorRejected(RejectedInput):
@@ -12,6 +17,13 @@ class VectorRejected(RejectedInput):
 class VectorQuotaExceeded(QuotaExceeded):
     def __init__(self, maximum: int) -> None:
         super().__init__("kml.quota-exceeded", maximum=maximum)
+
+
+class VectorLayerAlreadyUploaded(Conflict):
+    """A project has a single KML layer."""
+
+    def __init__(self) -> None:
+        super().__init__("kml.already-uploaded")
 
 
 class VectorLayerNotFound(ResourceNotFound):

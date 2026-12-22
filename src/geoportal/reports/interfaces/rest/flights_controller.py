@@ -1,4 +1,4 @@
-"""API of the flights of a project: report, status, pages, results and validation."""
+"""API of the flights of a project: report, status, pages and results."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from geoportal.projects.interfaces.rest.access import Editor
 from geoportal.reports.domain.exceptions import FlightNotFound
 from geoportal.reports.infrastructure.rendering.pages import page_png
 from geoportal.reports.interfaces.rest.reports_controller import png_response
-from geoportal.shared.domain.value_objects import SLUG_PATTERN
 from geoportal.shared.interfaces.rest.localization import localized_json
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/flights", tags=["Flights"])
@@ -33,6 +32,14 @@ def get_report_status(project_id: ProjectId, flight_id: FlightId, s: Services = 
     return localized_json(s.flights.status(project_id, flight_id))
 
 
+@router.delete("/{flight_id}/report", status_code=204,
+               summary="Deletes the PDF report, with its flight, results and chat")
+def delete_report(project_id: ProjectId, _: Editor, flight_id: FlightId,
+                  s: Services = Depends(services)):
+    s.reports.delete(project_id, flight_id)
+    return Response(status_code=204)
+
+
 @router.get("/{flight_id}/report/pages/{number}", response_class=FileResponse,
             summary="Page of the confirmed report, rendered as PNG (for the chat citations)")
 def get_report_page(project_id: ProjectId, flight_id: FlightId, number: PageNumber,
@@ -48,16 +55,3 @@ def get_report_page(project_id: ProjectId, flight_id: FlightId, number: PageNumb
 @router.get("/{flight_id}/image-results.geojson", summary="Results per image")
 def get_image_results(project_id: ProjectId, flight_id: FlightId, s: Services = Depends(services)):
     return JSONResponse(s.flights.geojson(project_id, flight_id), media_type="application/geo+json")
-
-
-@router.get("/{flight_id}/validation", summary="Consistency between report and orthophoto")
-def get_validation(project_id: ProjectId, flight_id: FlightId, s: Services = Depends(services)):
-    return localized_json(s.flights.validation(project_id, flight_id))
-
-
-@router.put("/{flight_id}/layers/{slug}", status_code=204,
-            summary="Links a layer of the project to the flight")
-def link_layer(project_id: ProjectId, _: Editor, flight_id: FlightId,
-               slug: Annotated[str, Path(pattern=SLUG_PATTERN)], s: Services = Depends(services)):
-    s.flights.link_layer(project_id, flight_id, slug)
-    return Response(status_code=204)

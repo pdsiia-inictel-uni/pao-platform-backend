@@ -1,13 +1,13 @@
 # Geoportal de Aguajales — Backend
 
-API REST del geoportal de aguajales: proyectos con capas raster y KML, reportes PDF
+API REST del geoportal de aguajales: proyectos con capas KML, reportes PDF
 de vuelos de dron y un chat con búsqueda semántica sobre cada reporte.
 
 ## Tecnología
 
 - Python 3.11 · FastAPI · Uvicorn
 - PostgreSQL 16 · PostGIS 3 · pgvector · Alembic
-- GeoServer · pyproj · shapely · Pillow
+- GeoServer · shapely · Pillow
 - pdfplumber · pypdfium2
 - Ollama (`gemma4:e2b`, `embeddinggemma`)
 - pytest · import-linter

@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Protocol
 
-from .model.fragments import Fact, Fragment, FragmentKind, ImageRow, ReportToIndex
+from .model.fragments import Fact, Fragment, FragmentKind, ImageRow, ReportKind, ReportToIndex
 
 CHUNK_SIZE = 1100
 OVERLAP = 180
@@ -53,6 +53,45 @@ def _image(r: ImageRow, flight: str, w: Wording) -> str:
         parts.append(w("fragment.image.gps", lat=w.number(Decimal(str(r.lat))),
                        lon=w.number(Decimal(str(r.lon)))))
     return " ".join(parts)
+
+
+def _photo(r: ImageRow, flight: str, w: Wording) -> str:
+    text = w("fragment.palms.photo", index=r.index, flight=flight, file=r.file,
+             palms=w.number(r.trees or 0))
+    if r.lat is not None and r.lon is not None:
+        text += " " + w("fragment.image.gps", lat=w.number(Decimal(str(r.lat))),
+                        lon=w.number(Decimal(str(r.lon))))
+    return text
+
+
+def _inventory(r: ReportToIndex, w: Wording) -> list[tuple[str, str, int | None]]:
+    """What a palm inventory says beyond its loose figures: (title, text, page)."""
+    values = {f.key: f.number for f in r.facts if f.number is not None}
+    species = [(k.removeprefix("palms_"), n) for k, n in values.items()
+               if k.startswith("palms_") and k not in ("palms_total", "palms_per_ha")]
+    ranking = sorted(species, key=lambda s: -s[1])
+    result = [(w("fragment.palms.inventory.title"),
+               w("fragment.palms.inventory", flight=r.flight_code, total=w.number(values["palms_total"]),
+                 items="; ".join(w("fragment.palms.species", species=w(f"species.{k}"), count=w.number(n))
+                                 for k, n in ranking)), r.page_of.get("inventory"))]
+    top = sorted((i for i in r.images if i.trees), key=lambda i: (-i.trees, i.index))[:5]
+    if top:
+        result.append((w("fragment.palms.top-photos.title"),
+                       w("fragment.palms.top-photos", flight=r.flight_code, items="; ".join(
+                           w("fragment.palms.top-photos.item", index=i.index, file=i.file,
+                             palms=w.number(i.trees)) for i in top),
+                         total=w.number(values["palms_total"])), r.page_of.get("photos")))
+    if "map" in r.page_of:
+        result.append((w("fragment.palms.map.title"),
+                       w("fragment.palms.map", flight=r.flight_code, page=r.page_of["map"]),
+                       r.page_of["map"]))
+    for key, _ in species:
+        page = r.page_of.get(f"heatmap_{key}")
+        if page:
+            result.append((w("fragment.palms.heatmap.title", species=w(f"species.{key}")),
+                           w("fragment.palms.heatmap", species=w(f"species.{key}"),
+                             flight=r.flight_code, page=page), page))
+    return result
 
 
 def _statistics(images: list[ImageRow], flight: str, w: Wording) -> list[tuple[str, str]]:
@@ -140,12 +179,17 @@ def build_fragments(r: ReportToIndex, w: Wording) -> list[Fragment]:
             fragments.append(Fragment(kind, len(fragments), title, text.strip(), **extra))
 
     dash = "—"
+    palms = r.kind == ReportKind.TELEPALMA
     add(FragmentKind.FLIGHT, w("fragment.flight.title", flight=r.flight_code),
-        w("fragment.flight", flight=r.flight_code, zone=r.zone or dash, version=r.version or dash,
+        w("fragment.palms.flight" if palms else "fragment.flight", flight=r.flight_code, zone=r.zone or dash, version=r.version or dash,
           date=_date(r.captured_on, w), folder=r.source_folder or w("fragment.folder.none"),
           generated=r.generated_at.strftime(w("format.datetime")) if r.generated_at
           else w("fragment.no-date"),
           file=r.file_name, pages=len(r.pages)))
+
+    if palms:
+        for title, text, page in _inventory(r, w):
+            add(FragmentKind.SUMMARY, title, text, page=page, metadata={"section": "inventory"})
 
     sections: dict[str, list[Fact]] = {}
     for f in r.facts:
@@ -163,10 +207,11 @@ def build_fragments(r: ReportToIndex, w: Wording) -> list[Fragment]:
             label = w(f"fact.{f.key}")
             add(FragmentKind.SUMMARY, label,
                 w("fragment.fact", label=label, flight=r.flight_code, section=section,
-                  value=_value(f, w)),
+                  value=_value(f, w)), page=f.page,
                 metadata={"section": section_key, "key": f.key, "readable": f.readable})
 
-    for title, text in _statistics(r.images, r.flight_code, w):
+    # The photos of an inventory overlap: adding up their counts would repeat palms.
+    for title, text in [] if palms else _statistics(r.images, r.flight_code, w):
         add(FragmentKind.SUMMARY, title, text, metadata={"section": "statistics", "computed": True})
 
     if r.files:
@@ -179,7 +224,7 @@ def build_fragments(r: ReportToIndex, w: Wording) -> list[Fragment]:
         if row.lat is not None and row.lon is not None:
             metadata.update({"lat": row.lat, "lon": row.lon})
         add(FragmentKind.IMAGE, w("fragment.image.title", index=row.index),
-            _image(row, r.flight_code, w), image_index=row.index, metadata=metadata)
+            (_photo if palms else _image)(row, r.flight_code, w), image_index=row.index, metadata=metadata)
 
     image_files = {row.file for row in r.images}
     for number, text in enumerate(r.pages, start=1):

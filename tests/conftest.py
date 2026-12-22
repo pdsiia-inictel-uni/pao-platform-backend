@@ -8,6 +8,9 @@ from geoportal.reports.infrastructure.parser import ParsedReport, parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PARINARI_V4 = FIXTURES / "parinari-z1-v4.pdf"
+#: Real report of Telepalma 0.8 (16 photos, 2 of them damaged) and the KML of the same run.
+TELEPALMA = FIXTURES / "telepalma-prueba-z1-v1.pdf"
+TELEPALMA_KML = FIXTURES / "telepalma-prueba-z1-v1.kml"
 
 
 @pytest.fixture(scope="session")

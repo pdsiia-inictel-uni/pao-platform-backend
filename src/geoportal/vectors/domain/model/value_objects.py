@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import math
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -126,3 +127,18 @@ def is_kml(header: bytes) -> bool:
     if not header:
         return False
     return _KML_ROOT.match(_decode_header(header[:KML_HEADER_BYTES])) is not None
+
+_DEFAULT_TITLE = "KML layer"
+
+
+def title_from_filename(original_name: str | None) -> str:
+    """Sanitized PRESENTATION text. Never used to build a path."""
+    base = re.split(r"[\\/]", original_name or "")[-1].strip()
+    if base.startswith("."):
+        return _DEFAULT_TITLE
+    dot = base.rfind(".")
+    if dot > 0:
+        base = base[:dot]
+    clean = "".join(c if (unicodedata.category(c)[0] in "LN" or c in " ._-") else " " for c in base)
+    clean = re.sub(r"\s+", " ", clean).strip(" ._-")
+    return clean[:120].strip() or _DEFAULT_TITLE

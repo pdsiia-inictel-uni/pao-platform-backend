@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from geoportal.shared.domain.messages import Message
 from geoportal.vectors.domain.exceptions import VectorQuotaExceeded, VectorRejected
-from geoportal.vectors.domain.model.value_objects import VectorContent, VectorLimits
+from geoportal.vectors.domain.model.value_objects import VectorContent, VectorLimits, is_kml
 
 _PERU = (-81.5, -68.5, -18.6, 0.2)  # lon_min, lon_max, lat_min, lat_max
 
@@ -16,6 +16,17 @@ class VectorPolicy:
     """What is admitted and which warnings it deserves."""
 
     limits: VectorLimits
+
+    @staticmethod
+    def require_kml(data: bytes) -> None:
+        """Recognized by its content; the name of the file does not decide."""
+        if not data or is_kml(data):
+            return
+        if data.startswith(b"PK"):
+            raise VectorRejected("kml.is-kmz")
+        if data.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
+            raise VectorRejected("kml.is-geotiff")
+        raise VectorRejected("kml.unknown-format")
 
     def require_admissible_size(self, size_bytes: int) -> None:
         if size_bytes <= 0:

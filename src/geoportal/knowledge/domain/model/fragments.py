@@ -16,6 +16,11 @@ class FragmentKind:
     PAGE = "PAGE"
 
 
+class ReportKind:
+    AGUAJAL = "AGUAJAL"      # «Reporte de resultados — Aguajales»: read from the text of the pages
+    TELEPALMA = "TELEPALMA"  # palm inventory: read from the data embedded in the PDF
+
+
 @dataclass(frozen=True)
 class Fact:
     key: str
@@ -25,6 +30,7 @@ class Fact:
     unit: str | None
     readable: bool
     original_text: str | None
+    page: int | None = None  # where the PDF shows it, if it is known
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,9 @@ class ReportToIndex:
     facts: list[Fact] = field(default_factory=list)
     images: list[ImageRow] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
+    kind: str = ReportKind.AGUAJAL
+    #: Page of each part of a Telepalma report («inventory», «map», «heatmap_<species>»…).
+    page_of: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

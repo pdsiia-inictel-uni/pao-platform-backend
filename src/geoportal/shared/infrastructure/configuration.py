@@ -28,19 +28,8 @@ class Settings(BaseSettings):
     app_geoserver_read_timeout: float = 8.0
 
     # ---- Uploaded layers ----------------------------------------------------
-    app_upload_workspace: str = "uploads"
-    app_upload_geoserver_user: str
-    app_upload_geoserver_password: str
-    app_upload_max_size_mb: int = Field(default=200, ge=1)
-    app_upload_max_megapixels: int = Field(default=800, ge=1)
-    app_upload_min_bands: int = Field(default=3, ge=1)
-    app_upload_max_bands: int = Field(default=4, ge=1)
-    app_upload_kmz_max_entries: int = Field(default=1024, ge=1)
-    app_upload_kmz_max_uncompressed_mb: int = Field(default=400, ge=1)
-    app_upload_kmz_mosaic_megapixels: int = Field(default=64, ge=1)
     app_upload_max_per_source: int = Field(default=50, ge=1)
     app_upload_max_concurrent: int = Field(default=2, ge=1)
-    app_upload_publish_timeout: float = 300.0
 
     # Vector layers (KML)
     app_vector_max_size_mb: int = Field(default=25, ge=1)
@@ -123,10 +112,6 @@ class Settings(BaseSettings):
     @property
     def reports_directory(self) -> Path:
         return self.app_reports_directory.expanduser().resolve()
-
-    @property
-    def max_upload_size(self) -> int:
-        return self.app_upload_max_size_mb * MB
 
     @property
     def max_vector_size(self) -> int:

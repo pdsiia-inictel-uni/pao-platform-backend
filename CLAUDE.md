@@ -7,7 +7,6 @@ Documentación oficial del backend. Para la interfaz web, ver `../frontend/CLAUD
 API REST del geoportal. Publica los resultados de los vuelos de dron sobre los
 aguajales y los pone a disposición del público:
 
-- proyectos con capas raster (GeoTIFF, KMZ) publicadas en GeoServer;
 - capas vectoriales KML guardadas en PostGIS, como el inventario de palmeras de Telepalma;
 - reporte PDF de cada vuelo, con vista previa antes de registrarlo;
 - chat sobre el PDF con búsqueda semántica (RAG) y respuestas verificadas;
@@ -21,7 +20,7 @@ La lectura es pública; publicar requiere cuenta.
 |---|---|
 | Lenguaje y API | Python 3.11, FastAPI, Uvicorn, Pydantic Settings |
 | Base de datos | PostgreSQL 16 + PostGIS 3 + pgvector, psycopg 3, Alembic |
-| Geoespacial | GeoServer (REST y WMS), pyproj, shapely, Pillow |
+| Geoespacial | GeoServer (WMS, solo lectura), shapely, Pillow |
 | PDF | pdfplumber, pypdfium2 |
 | Lenguaje natural | Ollama: `gemma4:e2b` (respuestas) y `embeddinggemma` (vectores) |
 | Seguridad | argon2-cffi, defusedxml |
@@ -42,12 +41,11 @@ domain → application → infrastructure → interfaces
 | `identity` | Usuarios, sesiones, contraseñas, freno de intentos de ingreso |
 | `projects` | Proyectos: crear, editar, publicar, eliminar, visibilidad por usuario |
 | `catalog` | Capas raster curadas del catálogo institucional |
-| `uploads` | Validación y publicación de GeoTIFF y KMZ en GeoServer |
 | `vectors` | Lectura segura de KML, almacenamiento en PostGIS, GeoJSON |
-| `reports` | Vista previa, confirmación y extracción del PDF, vuelos, consistencia, resumen del proyecto |
+| `reports` | Vista previa, confirmación y extracción del PDF, vuelos, resumen del proyecto |
 | `knowledge` | Fragmentos, embeddings, recuperación y chat por SSE |
 | `analysis` | Consulta de píxel (GetFeatureInfo) y coordenadas UTM |
-| `geoservices` | Cliente REST de GeoServer |
+| `geoservices` | Cliente de lectura de GeoServer y su estado |
 | `territory` | Departamento y provincia a partir de límites empaquetados (sin internet) |
 
 `container.py` es la raíz de composición: el único lugar que decide qué adaptador
@@ -93,16 +91,21 @@ El backend no guarda archivos propios dentro del proyecto.
 
 | Dato | Dónde |
 |---|---|
-| PDF del reporte | Carpeta `APP_REPORTS_DIRECTORY`, como `{proyecto}/{uuid}.pdf`. Los reemplazados se archivan al lado con fecha; las vistas previas sin confirmar esperan en `_previews/` y vencen solas. La base guarda la ruta **relativa**, así la carpeta se puede mover |
-| Capas GeoTIFF / KMZ | Solo en GeoServer (workspace `uploads`). Durante la validación se usa una copia temporal que se borra al terminar |
+| PDF del reporte | Carpeta `APP_REPORTS_DIRECTORY`, como `{proyecto}/{uuid}.pdf`. Uno que no se pudo procesar se borra al confirmar su reemplazo; las vistas previas sin confirmar esperan en `_previews/` y vencen solas. La base guarda la ruta **relativa**, así la carpeta se puede mover |
 | Capas KML | Solo en PostGIS (`vector_layers`, `vector_features`) |
 | Datos extraídos, vectores y chat | Base de datos (esquemas `public` y `rag`) |
 
 Migraciones en `migrations/versions/`: `0001_initial_schema`, `0002_vector_layers`,
-`0003_users`. Eliminar un proyecto borra todo lo suyo: capas en GeoServer, filas,
+`0003_users`, `0004_one_kml_one_report`, `0005_drop_raster_uploads`. Eliminar un proyecto borra todo lo suyo: capa KML, filas,
 fragmentos, chat y PDF.
 
 ## 6. Flujos principales
+
+Cada proyecto admite **una sola capa KML y un solo reporte PDF**; un segundo archivo
+responde 409, y dos índices únicos lo garantizan en la base. Única excepción: un PDF que
+no se pudo procesar o indexar cede su lugar a otro. Para
+corregir un archivo equivocado se elimina y se sube el correcto. GeoTIFF y KMZ no se
+aceptan.
 
 ### Reporte PDF
 
@@ -114,25 +117,32 @@ Vista previa ──► GET .../previews/{token}/pages/{n}
                  │
         ┌────────┴────────┐
    Descartar          Confirmar ──► POST .../previews/{token}/confirm
-                          │  crea el vuelo si hace falta y archiva el reporte anterior
+                          │  crea el vuelo si hace falta; 409 si ya hay un reporte válido
                           ▼
               extracción determinista ──► indexación semántica
                           ▼
               chat disponible ──► POST /flights/{f}/chat (SSE)
 ```
 
-Un PDF que no sigue la plantilla del reporte se rechaza en la vista previa. El chat
-responde 409 hasta que el PDF esté extraído e indexado.
+Se aceptan dos tipos de PDF; cualquier otro se rechaza en la vista previa:
 
-### Capas raster (GeoTIFF / KMZ)
+| Reporte | Cómo se lee | `template_version` |
+|---|---|---|
+| Telepalma 0.8 o posterior (`informe_vuelo.pdf`) | El JSON adjunto `telepalma.json` (`parser/telepalma.py`); el texto de las páginas no se interpreta ni se indexa | `telepalma-1` |
+| «Reporte de resultados — Aguajales» | El texto de las páginas, con la plantilla fija (`parser/template.py`) | `tpl-…` |
 
-`POST /projects/{p}/uploads` con el campo `layer` y el tipo de producto (`type`). Se
-valida la firma del archivo, el CRS, el tamaño y las bandas; el KMZ se convierte a
-mosaico. Luego se publica en GeoServer con una cuenta de privilegio mínimo.
+El JSON de Telepalma se valida completo (tipos, rangos, versión, sumas por especie, número
+de fotos, páginas citadas): si algo falla no se registra nada y el mensaje dice qué. Si el
+proyecto tiene también el `palmeras.kml`, se comparan las palmeras por especie y se avisa
+cuando no coinciden, porque pueden ser de vuelos distintos. Las palmeras por foto nunca se
+suman: las fotos se solapan.
+
+El chat responde 409 hasta que el PDF esté extraído e indexado.
 
 ### Capas vectoriales (KML)
 
-Mismo endpoint. El servidor reconoce el KML por su elemento raíz `<kml>`, no por el
+`POST /projects/{p}/uploads` con el campo `layer`. Solo se acepta KML: un GeoTIFF, un KMZ
+o cualquier otro archivo responde 422 y dice qué subir. El servidor reconoce el KML por su elemento raíz `<kml>`, no por el
 nombre del archivo.
 
 | Se lee | Se ignora (con aviso) | Se rechaza |
@@ -148,8 +158,8 @@ por sus atributos.
 
 ### Chat sobre el reporte (RAG)
 
-- **Fragmentos:** el texto de cada página más fragmentos estructurados que salen del
-  parser (ficha del vuelo, cada cifra con su unidad, una fila por imagen).
+- **Fragmentos:** los estructurados que salen del parser (ficha del vuelo, cada cifra con
+  su unidad, una fila por imagen) y, solo en el reporte de aguajales, el texto de cada página.
 - **Recuperación:** pgvector con índice HNSW y distancia coseno, siempre filtrado por
   vuelo. Si nada supera `APP_RAG_MAX_DISTANCE`, responde que el dato no está en el
   reporte, sin llamar al modelo.
@@ -200,17 +210,16 @@ Tras cambiar los fragmentos o el modelo de embeddings:
 | GET · DELETE | `/projects/{p}/reports/previews/{token}` | Consultar · descartar |
 | GET | `/projects/{p}/reports/previews/{token}/pages/{n}` | Página como PNG |
 | POST | `/projects/{p}/reports/previews/{token}/confirm` | Confirmar el PDF |
-| POST | `/projects/{p}/uploads` | Subir capa (GeoTIFF, KMZ, KML) y/o PDF |
-| GET | `/projects/{p}/layers` · `/projects/{p}/summary` | Capas raster · ficha del proyecto |
+| POST | `/projects/{p}/uploads` | Subir la capa KML y/o el PDF |
+| GET | `/projects/{p}/summary` | Ficha del proyecto |
 | GET | `/projects/{p}/vector-layers` | Capas KML del proyecto |
 | GET | `/projects/{p}/vector-layers/{slug}/features.geojson` | Elementos del KML |
 | DELETE | `/projects/{p}/vector-layers/{slug}` | Eliminar una capa KML |
 | GET | `/projects/{p}/flights` | Vuelos y estado de su reporte |
 | GET | `/projects/{p}/flights/{f}/report/status` | Estado del reporte y del índice |
+| DELETE | `/projects/{p}/flights/{f}/report` | Eliminar el PDF con su vuelo, resultados y chat |
 | GET | `/projects/{p}/flights/{f}/report/pages/{n}` | Página del PDF confirmado |
 | GET | `/projects/{p}/flights/{f}/image-results.geojson` | Resultados por imagen |
-| GET | `/projects/{p}/flights/{f}/validation` | Consistencia reporte–capas |
-| PUT | `/projects/{p}/flights/{f}/layers/{slug}` | Vincular una capa al vuelo |
 | POST | `/projects/{p}/flights/{f}/chat` | Chat por SSE |
 
 Toda ruta que modifica un proyecto exige la sesión de su dueño o del administrador
@@ -254,8 +263,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 
 - `name: pao` en el compose es obligatorio: evita que Compose reutilice el nombre de
   proyecto `backend` de otro sistema y recree su base de datos.
-- GeoServer: `scripts/geoserver-init.sh` crea los workspaces `inictel` y `uploads` y el
-  usuario `uploads_publisher`.
+- GeoServer: `scripts/geoserver-init.sh` crea el workspace `inictel` del catálogo.
 - Ollama: `docker exec ollama ollama pull gemma4:e2b` y `... pull embeddinggemma`.
 - Windows con control de aplicaciones (Smart App Control): si bloquea `libpq.dll`,
   desinstalar `psycopg-binary` y apuntar `APP_LIBPQ_DIR` a la carpeta `bin` de PostgreSQL.
@@ -271,7 +279,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
    `APP_ADMIN_PASSWORD` del `.env`.
 5. Los límites de subida de Nginx (`GEOPORTAL_UPLOAD_MAX_BODY`,
    `GEOPORTAL_REPORT_MAX_BODY`) deben quedar un poco por encima de
-   `APP_UPLOAD_MAX_SIZE_MB` y `APP_REPORTS_MAX_SIZE_MB`.
+   `APP_VECTOR_MAX_SIZE_MB` + `APP_REPORTS_MAX_SIZE_MB` y de `APP_REPORTS_MAX_SIZE_MB`.
 
 ## 12. Seguridad
 
@@ -279,17 +287,16 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 - Cuotas por IP: general, de subidas y de espacios de procesamiento simultáneos.
 - Límite de tamaño de cuerpo con respuesta 413 legible.
 - Archivos reconocidos por sus bytes, no por su nombre.
-- KMZ protegido contra Zip Slip, bombas de descompresión y XXE; KML leído como flujo,
+- KML leído como flujo,
   sin DTD, sin seguir contenido remoto y con límites de profundidad, elementos y vértices.
-- GeoTIFF leído solo por su cabecera; sin SSRF (clientes sin redirecciones).
+- Sin SSRF (clientes sin redirecciones).
 - Aislamiento entre proyectos: un recurso ajeno responde 404.
-- Credencial de GeoServer de privilegio mínimo para las subidas.
 - Dependencias auditadas con `pip-audit` antes de cada versión.
 
 ## 13. Pruebas y calidad
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest     # 236 pruebas
+.\.venv\Scripts\python.exe -m pytest     # 207 pruebas
 .\.venv\Scripts\lint-imports             # contratos de arquitectura
 ```
 
@@ -298,7 +305,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 | `test_numbers`, `test_parser_fixture`, `test_template`, `test_rows`, `test_consistency`, `test_generalization` | El parser del PDF, con el reporte real (`tests/fixtures`) y PDF sintéticos |
 | `test_domain.py` | Value objects, cifras, política de subida, UTM, contraseñas temporales |
 | `test_i18n.py` | Negociación de idioma y paridad de los catálogos de mensajes |
-| `test_geospatial_files.py` | GeoTIFF y KMZ construidos, incluidos archivos maliciosos |
+| `test_telepalma.py` | Informe de Telepalma: lectura del adjunto, validaciones, cruce con el KML y fragmentos |
 | `test_kml.py` | Lectura de KML, geometrías, XXE, límites |
 | `test_knowledge.py` | Fragmentación y chat con modelos simulados |
 | `test_api.py` | Extremo a extremo sobre la base aislada `pao_test` (se omite si no hay PostgreSQL) |

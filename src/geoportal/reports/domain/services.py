@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Mapping
 
 from geoportal.shared.domain.messages import Message
-from geoportal.shared.domain.value_objects import Extent
 
-from .model.value_objects import Finding, IndexStatus, PublishedRaster, ReportStatus, Severity
+from .model.value_objects import PALM_SPECIES, IndexStatus, ReportStatus
 
 
 def chat_unavailable_reason(status: str | None, index: str | None) -> Message | None:
@@ -22,58 +23,9 @@ def chat_unavailable_reason(status: str | None, index: str | None) -> Message | 
     return None
 
 
-_PUBLISHABLE = ("coverage_raster", "kmz")
-
-
-def _without_extension(name: str | None) -> str:
-    if not name:
-        return ""
-    dot = name.rfind(".")
-    return name[:dot] if dot > 0 else name
-
-
-def _coordinates(e: Extent) -> str:
-    return f"({e.min_x:.4f}, {e.min_y:.4f}) – ({e.max_x:.4f}, {e.max_y:.4f})"
-
-
-def compare_with_layers(declared: dict[str, str], published: list[PublishedRaster],
-                        box: Extent | None) -> list[Finding]:
-    """Compares what the report DECLARES with what is PUBLISHED."""
-    if not declared:
-        return [Finding("NO_REPORT", Severity.WARNING, Message.of("validation.no-report"))]
-    if not published:
-        return [Finding("NO_LAYER", Severity.WARNING,
-                        Message.of("validation.no-layer", file=declared.get("kmz", "KMZ")))]
-    findings: list[Finding] = []
-    bases = [_without_extension(v) for k, v in declared.items() if k in _PUBLISHABLE]
-    for raster in published:
-        base = _without_extension(raster.title)
-        if not any(d.lower() == base.lower() for d in bases):
-            findings.append(Finding(
-                "UNDECLARED_NAME", Severity.WARNING,
-                Message.of("validation.undeclared-name", title=raster.title,
-                           declared=", ".join(bases))))
-    if box is not None:
-        for raster in published:
-            e = raster.extent
-            overlap = (e.min_x <= box.max_x and e.max_x >= box.min_x
-                       and e.min_y <= box.max_y and e.max_y >= box.min_y)
-            if not overlap:
-                findings.append(Finding(
-                    "OUT_OF_AREA", Severity.SEVERE,
-                    Message.of("validation.out-of-area", title=raster.title,
-                               layer_extent=_coordinates(e), report_extent=_coordinates(box))))
-                continue
-            t = 0.0001
-            contains = (e.min_x - t <= box.min_x and e.max_x + t >= box.max_x
-                        and e.min_y - t <= box.min_y and e.max_y + t >= box.max_y)
-            if not contains:
-                findings.append(Finding(
-                    "PARTIAL_COVERAGE", Severity.WARNING,
-                    Message.of("validation.partial-coverage", title=raster.title)))
-    if not findings:
-        findings.append(Finding("CONSISTENT", Severity.OK, Message.of("validation.consistent")))
-    return findings
+def can_be_replaced(status: str | None, index: str | None) -> bool:
+    """Only a report that could not be processed gives its place to another PDF."""
+    return ReportStatus.FAILED == status or IndexStatus.FAILED == index
 
 
 def sanitized_filename(name: str | None) -> str:
@@ -83,3 +35,26 @@ def sanitized_filename(name: str | None) -> str:
     if not clean:
         return "report.pdf"
     return clean[:200]
+
+
+def _species_key(name: str) -> str:
+    plain = unicodedata.normalize("NFD", name.strip().lower())
+    return "".join(c for c in plain if unicodedata.category(c) != "Mn")
+
+
+def palm_mismatch(report: Mapping[str, int], layer: Mapping[str, int]) -> Message | None:
+    """Do the PDF and the KML count the same palms? If not, they may be of different flights.
+
+    `report`: palms by species key; `layer`: elements of the KML by the name of their species.
+    Empty (another kind of report or of KML): there is nothing to compare."""
+    if not report or not layer:
+        return None
+    counted: dict[str, int] = {}
+    for name, count in layer.items():
+        counted[_species_key(name)] = counted.get(_species_key(name), 0) + count
+    if counted == {k: n for k, n in report.items() if n}:
+        return None
+    names = {**PALM_SPECIES, **{k: k for k in counted if k not in PALM_SPECIES}}
+    write = lambda counts: ", ".join(  # noqa: E731
+        f"{name}: {counts.get(key, 0)}" for key, name in names.items())
+    return Message.of("report.warning.palms-mismatch", report=write(report), layer=write(counted))

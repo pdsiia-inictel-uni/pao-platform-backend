@@ -10,7 +10,7 @@ from geoportal.shared.domain.value_objects import Coordinate, LayerSlug
 
 
 class QueryableLayers(Protocol):
-    """Resolves a slug against the curated catalog OR against the uploads."""
+    """Resolves a slug against the curated catalog."""
 
     def find_queryable_by_slug(self, slug: LayerSlug) -> RasterLayer | None: ...
 

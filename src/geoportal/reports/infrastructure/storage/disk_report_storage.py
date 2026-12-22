@@ -1,10 +1,11 @@
-"""Report PDFs on disk: final, archived and waiting for confirmation."""
+"""Report PDFs on disk: final and waiting for confirmation."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import re
 import shutil
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ log = logging.getLogger(__name__)
 
 _BLOCK = 64 * 1024
 _PREVIEWS = "_previews"
+_ARCHIVED = re.compile(r"[0-9a-f-]{36}\.\d{8}-\d{6}\.pdf")
 
 
 def _copy_pdf(content: BinaryIO, target: Path, limit: int) -> tuple[str, int]:
@@ -85,20 +87,18 @@ class DiskReportStorage:
         path = self.directory / str(int(project_id)) / f"{report_id}.pdf"
         return path if path.is_file() else None
 
-    def archive(self, project_id: int, report_id: UUID) -> Path | None:
-        current = self.path_of(project_id, report_id)
-        if current is None:
-            return None
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        archived = current.with_name(f"{report_id}.{stamp}.pdf")
-        current.replace(archived)
-        log.info("Previous report archived as %s", archived.name)
-        return archived
-
     def delete(self, project_id: int, report_id: UUID) -> None:
-        path = self.path_of(project_id, report_id)
-        if path is not None:
-            path.unlink(missing_ok=True)
+        folder = self.directory / str(int(project_id))
+        # Earlier versions archived the replaced PDFs next to it, with a timestamp.
+        archived = [f for f in folder.glob("*.pdf") if _ARCHIVED.fullmatch(f.name)]
+        reports = {str(report_id), *(f.name.split(".")[0] for f in archived)}
+        pages = [png for r in reports for png in folder.glob(f"{r}.p*.png")]
+        for file in (folder / f"{report_id}.pdf", *archived, *pages):
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:
+                # It is already out of the database; the folder goes with the project.
+                log.exception("The file %s could not be deleted", file.name)
 
     # --- preview ------------------------------------------------------------------
     def _preview_paths(self, token: UUID) -> tuple[Path, Path]:

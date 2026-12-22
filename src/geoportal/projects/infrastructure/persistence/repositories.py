@@ -38,11 +38,10 @@ class SqlProjectRepository:
                        (SELECT count(*) FROM flights f WHERE f.project_id = p.id) AS flights,
                        (SELECT count(*) FROM rag.reports r
                          WHERE r.project_id = p.id AND r.status = 'READY') AS with_report,
-                       (SELECT count(*) FROM uploads up WHERE up.project_id = p.id) AS layers,
                        (SELECT count(*) FROM vector_layers v
                          WHERE v.project_id = p.id) AS vector_layers
             """ + _FROM + f" WHERE {visible} ORDER BY p.created_at DESC", params).fetchall()
-        return [ProjectWithSummary(_to_domain(r), r["flights"], r["with_report"], r["layers"],
+        return [ProjectWithSummary(_to_domain(r), r["flights"], r["with_report"],
                                    r["vector_layers"])
                 for r in rows]
 

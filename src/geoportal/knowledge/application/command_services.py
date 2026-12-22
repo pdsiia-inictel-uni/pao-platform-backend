@@ -60,7 +60,7 @@ class ReportIndexer:
                 log.exception("Besides, the indexing failure could not be recorded")
 
 
-SYSTEM = """You are the assistant that answers questions about the PDF REPORT of a drone flight over aguajales (Mauritia flexuosa palm swamps) in the Peruvian Amazon. You answer ONLY with the information in the report FRAGMENTS you receive. The fragments are written in Spanish and come ordered from the most to the least relevant to the question: the answer is almost always in [F1] or [F2]; ignore the ones unrelated to the question.
+SYSTEM = """You are the assistant that answers questions about the PDF REPORT of a drone flight over palm forests and aguajales (palm swamps) in the Peruvian Amazon. Species: aguaje (Mauritia flexuosa), huasaí (Euterpe precatoria) and ungurahui (Oenocarpus bataua). You answer ONLY with the information in the report FRAGMENTS you receive. The fragments are written in Spanish and come ordered from the most to the least relevant to the question: the answer is almost always in [F1] or [F2]; ignore the ones unrelated to the question.
 
 ABSOLUTE RULES:
 1. If the answer is not in the fragments, answer exactly: «{not_in_report}»
@@ -69,7 +69,8 @@ ABSOLUTE RULES:
 4. An image that FAILED (FALLO) has no measurements: do not say it has zero.
 5. Do not use «approximately», «around», «about» or other vagueness.
 6. At the end of each statement cite the fragment it comes from, like this: [F2].
-7. Answer in {language}, in 1 to 4 sentences, without preambles or farewells."""
+7. The same palm appears in several images: never give the count of one image as the total of the flight.
+8. Answer in {language}, in 1 to 4 sentences, without preambles or farewells."""
 
 LANGUAGE_NAMES = {"en": "English", "es": "Spanish"}
 

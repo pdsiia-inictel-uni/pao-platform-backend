@@ -1,4 +1,4 @@
-"""What is indexed of a report: the rows extracted in `rag` and the text of each page."""
+"""What is indexed of a report: the rows extracted in `rag` and, if it is not of Telepalma, its text."""
 
 from __future__ import annotations
 
@@ -7,9 +7,12 @@ from pathlib import Path
 
 import pdfplumber
 
-from geoportal.knowledge.domain.model.fragments import Fact, ImageRow, ReportToIndex
-from geoportal.reports.infrastructure.parser.template import SECTION_OF
+from geoportal.knowledge.domain.model.fragments import Fact, ImageRow, ReportKind, ReportToIndex
+from geoportal.reports.infrastructure.parser import telepalma, template
 from geoportal.shared.infrastructure.database import Connections
+
+
+SECTION_OF = {**template.SECTION_OF, **telepalma.SECTION_OF}
 
 
 def page_texts(path: Path) -> list[str]:
@@ -29,6 +32,7 @@ class SqlReportSource:
             r = conn.execute(
                 """
                 SELECT r.file_path, r.filename, r.generated_at, r.flight_id,
+                       r.template_version, r.page_count, r.raw_text,
                        f.code, f.zone, f.version, f.captured_on, f.source_folder
                   FROM rag.reports r JOIN flights f ON f.id = r.flight_id
                  WHERE r.id = %s
@@ -47,14 +51,22 @@ class SqlReportSource:
             files = conn.execute(
                 "SELECT asset_type, filename FROM rag.report_assets WHERE report_id = %s "
                 "ORDER BY asset_type", (report_id,)).fetchall()
+        inventory = telepalma.is_telepalma(r["template_version"])
+        page_of = telepalma.pages_of(r["raw_text"]) if inventory else {}
         return ReportToIndex(
             flight_code=r["code"], zone=r["zone"], version=r["version"],
             captured_on=r["captured_on"], source_folder=r["source_folder"],
             generated_at=r["generated_at"], file_name=r["filename"],
-            pages=page_texts(self._absolute(r["file_path"])),
+            # The data of Telepalma is complete and exact: the text of its pages would only repeat it.
+            pages=[""] * r["page_count"] if inventory
+            else page_texts(self._absolute(r["file_path"])),
+            kind=ReportKind.TELEPALMA if inventory else ReportKind.AGUAJAL,
+            page_of=page_of,
             facts=[Fact(f["fact_key"], SECTION_OF.get(f["fact_key"], "parameters"),
                         f["fact_value"], f["numeric_value"], f["unit"], f["confidence"] > 0,
-                        f["raw_source_text"]) for f in facts],
+                        f["raw_source_text"],
+                        page_of.get(telepalma.PAGE_OF.get(f["fact_key"], "")) if inventory else None)
+                   for f in facts],
             images=[ImageRow(i["image_index"], i["filename"], i["is_selected"], i["status"],
                              i["coverage_pct"], i["area_m2"], i["tree_count"], i["lat"], i["lon"])
                     for i in images],

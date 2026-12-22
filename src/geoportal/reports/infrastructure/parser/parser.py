@@ -1,4 +1,4 @@
-"""Deterministic extractor of the «Reporte de resultados — Aguajales»."""
+"""Deterministic extractor of the PDF reports: Telepalma (embedded data) and «Reporte de resultados — Aguajales»."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import pdfplumber
+import pypdfium2
 
+from geoportal.reports.infrastructure.pdfium import AttachmentTooLarge, read_attachment
 from geoportal.shared.domain.messages import Message
 
-from . import template
+from . import telepalma, template
 from .models import (
     Asset,
     ErrorCode,
@@ -82,6 +84,15 @@ class _Collector:
 def parse(path: str | Path) -> ParsedReport:
     """Extracts a complete report. It does not raise because of the content: it returns the failure."""
     path = Path(path)
+
+    try:
+        embedded = read_attachment(path, telepalma.ATTACHMENT_NAME, telepalma.MAX_BYTES)
+    except AttachmentTooLarge as exc:
+        return telepalma.failed(ErrorCode.INVALID_DATA, f"the embedded data is too large ({exc})", 0)
+    except (pypdfium2.PdfiumError, OSError):
+        embedded = None  # the reading of the text, below, explains the failure
+    if embedded is not None:
+        return telepalma.read(*embedded)
 
     try:
         with pdfplumber.open(path) as pdf:

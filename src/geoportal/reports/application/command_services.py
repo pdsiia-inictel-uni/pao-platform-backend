@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -18,24 +17,26 @@ from geoportal.reports.application.outbound_services import (
     Inspection,
     Preview,
     ProjectFlights,
-    ProjectRasters,
     ReportExtractor,
     ReportStorage,
 )
 from geoportal.reports.application.query_services import facts_with_labels, warnings_as_messages
-from geoportal.reports.domain.exceptions import PreviewNotFound, ReportRejected
-from geoportal.reports.domain.model.value_objects import FlightReference
-from geoportal.reports.domain.services import sanitized_filename
+from geoportal.reports.domain.exceptions import (
+    FlightNotFound,
+    PreviewNotFound,
+    ReportAlreadyUploaded,
+    ReportRejected,
+)
+from geoportal.reports.domain.model.value_objects import PALM_SPECIES, FlightReference
+from geoportal.reports.domain.services import can_be_replaced, palm_mismatch, sanitized_filename
 from geoportal.shared.application.i18n import Translator
 from geoportal.shared.domain.messages import Message
-from geoportal.uploads.application.command_services import UploadedFile, UploadLayerCommandService
-from geoportal.uploads.domain.model.value_objects import ProductType
 from geoportal.vectors.application.command_services import (
     AcceptedVector,
     UploadedVector,
     VectorLayerCommandService,
 )
-from geoportal.vectors.domain.model.value_objects import KML_HEADER_BYTES, is_kml
+from geoportal.vectors.application.query_services import VectorLayerQueryService
 
 log = logging.getLogger(__name__)
 
@@ -43,21 +44,12 @@ log = logging.getLogger(__name__)
 def _rejection(inspection: Inspection) -> ReportRejected:
     if inspection.error_code == "UNKNOWN_TEMPLATE":
         return ReportRejected("report.unknown-template")
+    if inspection.error_code == "UNSUPPORTED_VERSION":
+        return ReportRejected("report.unsupported-version", version=inspection.error_message or "?")
+    if inspection.error_code == "INVALID_DATA":
+        return ReportRejected("report.invalid-data", detail=inspection.error_message or "?")
     return ReportRejected("report.unreadable",
                           detail=inspection.error_message or "unrecognized format")
-
-
-def _starts_like_kml(content: BinaryIO) -> bool:
-    """Peeks at the first bytes WITHOUT consuming them."""
-    try:
-        if not content.seekable():
-            return False
-        position = content.tell()
-        header = content.read(KML_HEADER_BYTES)
-        content.seek(position)
-    except (OSError, ValueError):
-        return False
-    return is_kml(header)
 
 
 def _date(value: Any) -> date | None:
@@ -83,11 +75,18 @@ def _inspection_resource(i: Inspection) -> dict[str, Any]:
     }
 
 
+def _palms(facts: list[dict[str, Any]]) -> dict[str, int]:
+    """Palms by species of a Telepalma report; empty for the others. The key is `key` or `factKey`."""
+    values = {f.get("key") or f.get("factKey"): f["numericValue"] for f in facts}
+    return {s: int(values[f"palms_{s}"]) for s in PALM_SPECIES
+            if values.get(f"palms_{s}") is not None}
+
+
 class ReportCommandService:
     def __init__(self, projects: ProjectQueryService, storage: ReportStorage,
                  extractor: ReportExtractor, flights: ProjectFlights,
                  tasks: BackgroundTasks, after_extraction: AfterExtraction,
-                 max_size: int, preview_minutes: int) -> None:
+                 max_size: int, preview_minutes: int, vectors: VectorLayerQueryService) -> None:
         self._projects = projects
         self._storage = storage
         self._extractor = extractor
@@ -96,10 +95,30 @@ class ReportCommandService:
         self._after_extraction = after_extraction
         self._max_size = max_size
         self._minutes = preview_minutes
+        self._vectors = vectors
+
+    def _mismatch(self, project_id: int, facts: list[dict[str, Any]]) -> Message | None:
+        palms = _palms(facts)
+        return palm_mismatch(palms, self._vectors.palms_by_species(project_id)) if palms else None
+
+    def layer_mismatch(self, project_id: int) -> Message | None:
+        """Compares the KML just uploaded with the report the project already had."""
+        for flight in self._extractor.flights(project_id):
+            if flight["reportStatus"] == "READY":
+                return self._mismatch(project_id, self._extractor.facts(flight["flightId"]))
+        return None
+
+    def replaceable_flights(self, project_id: int) -> list[int]:
+        """Flights whose report failed and may give way. Raises if the project has a valid one."""
+        with_report = [f for f in self._extractor.flights(project_id) if f["reportStatus"]]
+        if not all(can_be_replaced(f["reportStatus"], f["indexStatus"]) for f in with_report):
+            raise ReportAlreadyUploaded()
+        return [f["flightId"] for f in with_report]
 
     # --- 1. preview -------------------------------------------------------------
     def preview(self, project_id: int, content: BinaryIO, name: str | None) -> dict[str, Any]:
         self._projects.require(project_id)
+        self.replaceable_flights(project_id)
         purged = self._storage.purge_previews(self._minutes)
         if purged:
             log.info("%d expired previews were discarded", purged)
@@ -146,6 +165,10 @@ class ReportCommandService:
             notes.append(Message.of("preview.note.flight-will-be-created", flight=i["flight"]["code"]))
         elif has_report:
             notes.append(Message.of("preview.note.report-will-be-replaced", flight=flight.code))
+        warnings = warnings_as_messages(i["warnings"])
+        mismatch = self._mismatch(preview.project_id, i["facts"])
+        if mismatch is not None:
+            warnings.append({"code": "PALMS_MISMATCH", "message": mismatch, "detail": {}})
         return {
             "token": str(preview.token),
             "fileName": preview.original_name,
@@ -155,7 +178,7 @@ class ReportCommandService:
             "expiresAt": preview.created_at + timedelta(minutes=self._minutes),
             **i,
             "facts": facts_with_labels(i["facts"]),
-            "warnings": warnings_as_messages(i["warnings"]),
+            "warnings": warnings,
             "flight": {**i["flight"], "exists": flight is not None,
                        "flightId": flight.id if flight else None, "hasReport": has_report},
             "notes": notes,
@@ -165,6 +188,7 @@ class ReportCommandService:
     def confirm(self, project_id: int, token: UUID,
                 target_flight: FlightReference | None = None) -> dict[str, Any]:
         preview = self._require_preview(project_id, token)
+        failed_flights = self.replaceable_flights(project_id)
         i = preview.inspection
         notes: list[Message] = []
         created = False
@@ -176,22 +200,26 @@ class ReportCommandService:
             if created:
                 notes.append(Message.of("confirm.note.flight-created", flight=target_flight.code))
 
-        archived = None
-        previous = self._extractor.delete_report(target_flight.id)
-        if previous is not None:
-            path = self._storage.archive(project_id, previous[0])
-            archived = path.name if path else None
-            notes.append(Message.of("confirm.note.previous-archived", flight=target_flight.code))
+        mismatch = self._mismatch(project_id, i["facts"])
+        if mismatch is not None:
+            notes.append(mismatch)
 
         report_id = uuid4()
         stored = self._storage.promote_preview(preview, report_id)
         try:
-            internal_id = self._extractor.register_pending(
+            internal_id, replaced = self._extractor.register_pending(
                 external_id=report_id, flight_id=target_flight.id, project_id=project_id,
-                path=stored.path, filename=preview.original_name)
+                path=stored.path, filename=preview.original_name, replaces=failed_flights)
         except Exception:
             self._storage.delete(project_id, report_id)
             raise
+        # The new one is registered: nothing of the failed one is kept.
+        for previous in replaced:
+            self._storage.delete(project_id, previous)
+            notes.append(Message.of("confirm.note.previous-deleted"))
+        for flight_id in failed_flights:
+            if flight_id != target_flight.id:
+                self._flights.delete(project_id, flight_id)  # it only existed for that PDF
         self._tasks.submit(self.process, internal_id, target_flight.id, project_id, stored.path)
         log.info("Report %s confirmed in project %s (flight %s, %s images)", report_id,
                  project_id, target_flight.code, i["images"]["total"])
@@ -201,11 +229,25 @@ class ReportCommandService:
             "flightCreated": created,
             "report": {"reportId": str(report_id), "status": "PENDING",
                        "sizeBytes": stored.size_bytes,
-                       "images": i["images"]["total"],
-                       "archivedPreviousFile": archived},
+                       "images": i["images"]["total"]},
             "layer": None,
             "notes": notes,
         }
+
+    # --- 3. deletion ----------------------------------------------------------------
+    def delete(self, project_id: int, flight_id: int) -> None:
+        """The PDF and everything read from it, including its flight and its chat."""
+        self._projects.require(project_id)
+        flight = self._flights.by_id(project_id, flight_id)
+        if flight is None:
+            raise FlightNotFound("flight.not-found", flight_id=flight_id, project_id=project_id)
+        report = self._extractor.status(flight.id)
+        if report is None:
+            raise FlightNotFound("flight.no-report", flight=flight.code)
+        self._flights.delete(project_id, flight.id)
+        self._storage.delete(project_id, report["reportId"])
+        log.info("Report %s (flight %s) deleted from project %s", report["reportId"],
+                 flight.code, project_id)
 
     def process(self, report_id: int, flight_id: int, project_id: int, path: Path) -> None:
         """Extraction and, if it ends READY, the semantic indexing."""
@@ -214,36 +256,27 @@ class ReportCommandService:
 
 
 class ProjectUploadCommandService:
-    """PDF and/or layer in a single gesture."""
+    """PDF and/or KML layer in a single gesture."""
 
     def __init__(self, projects: ProjectQueryService, reports: ReportCommandService,
-                 upload_layer: UploadLayerCommandService,
-                 upload_vector: VectorLayerCommandService, flights: ProjectFlights,
-                 rasters: ProjectRasters) -> None:
+                 upload_vector: VectorLayerCommandService) -> None:
         self._projects = projects
         self._reports = reports
-        self._upload_layer = upload_layer
         self._upload_vector = upload_vector
-        self._flights = flights
-        self._rasters = rasters
 
     def handle(self, project_id: int, report: tuple[BinaryIO, str | None] | None,
-               layer: tuple[BinaryIO, str | None, int] | None, product: ProductType,
-               source_ip: str | None) -> dict[str, Any]:
+               layer: tuple[BinaryIO, str | None] | None, source_ip: str | None) -> dict[str, Any]:
         self._projects.require(project_id)
         if report is None and layer is None:
             raise ReportRejected("upload.no-file")
+        if report is not None:
+            # Before touching the layer: a rejected PDF must not leave half an upload.
+            self._reports.replaceable_flights(project_id)
 
-        accepted = vector = None
+        vector = None
         if layer is not None:
-            content, name, size = layer
-            if _starts_like_kml(content):
-                # A KML has no product type: what it draws is in the file itself.
-                vector = self._upload_vector.upload(
-                    UploadedVector(name, content, source_ip, project_id))
-            else:
-                accepted = self._upload_layer.handle(UploadedFile(
-                    name, size, content, source_ip, product, project_id))
+            vector = self._upload_vector.upload(
+                UploadedVector(layer[1], layer[0], source_ip, project_id))
 
         result: dict[str, Any] = {"flightId": None, "flightCode": None, "flightCreated": False,
                                   "report": None, "layer": None, "notes": []}
@@ -251,52 +284,27 @@ class ProjectUploadCommandService:
             preview = self._reports.preview(project_id, report[0], report[1])
             result = self._reports.confirm(project_id, UUID(preview["token"]))
 
-        if accepted is not None:
-            slug = accepted.upload.slug.value
-            notes = result["notes"]
-            flight = (self._flights.by_id(project_id, result["flightId"])
-                      if result["flightId"] else self._flight_for_lone_layer(project_id, notes))
-            if flight is not None:
-                if self._rasters.link(slug, flight.id, project_id):
-                    result["flightId"], result["flightCode"] = flight.id, flight.code
-                else:
-                    notes.append(Message.of("upload.note.link-failed", flight=flight.code))
-            result["layer"] = {"slug": slug, "title": accepted.upload.title, "kind": "RASTER",
-                               "warnings": accepted.warnings}
-            notes.extend(accepted.warnings)
         if vector is not None:
             self._add_vector(result, vector)
+            if report is None and (mismatch := self._reports.layer_mismatch(project_id)) is not None:
+                result["notes"].append(mismatch)
         return result
 
     @staticmethod
     def _add_vector(result: dict[str, Any], vector: AcceptedVector) -> None:
         layer = vector.layer
-        result["layer"] = {"slug": layer.slug.value, "title": layer.title, "kind": "VECTOR",
+        result["layer"] = {"slug": layer.slug.value, "title": layer.title,
                            "features": layer.feature_count, "warnings": vector.warnings}
         result["notes"].append(Message.of("kml.note.added", count=layer.feature_count))
         result["notes"].extend(vector.warnings)
-
-    def _flight_for_lone_layer(self, project_id: int, notes: list[Message]
-                               ) -> FlightReference | None:
-        count = self._flights.count(project_id)
-        if count == 0:
-            notes.append(Message.of("upload.note.no-flight-yet"))
-            return None
-        if count > 1:
-            notes.append(Message.of("upload.note.several-flights", count=count))
-            return None
-        return self._flights.single(project_id)
 
 
 class DeleteProjectCommandService:
     """Deletes a project and EVERYTHING that belongs to it, leaving no orphans."""
 
-    def __init__(self, projects: ProjectRepository, rasters: ProjectRasters,
-                 withdraw_layer: Callable[[str, str], bool], storage: ReportStorage,
+    def __init__(self, projects: ProjectRepository, storage: ReportStorage,
                  t: Translator) -> None:
         self._projects = projects
-        self._rasters = rasters
-        self._withdraw_layer = withdraw_layer
         self._storage = storage
         self._t = t
 
@@ -304,9 +312,6 @@ class DeleteProjectCommandService:
         if self._projects.find_by_id(project_id) is None:
             raise ProjectNotFound(project_id)
         contents = self._projects.contents(project_id)
-
-        withdrawn = sum(1 for layer in self._rasters.layers_of_project(project_id)
-                        if self._withdraw_layer(layer.slug, layer.wms_layer))
 
         if not self._projects.delete(project_id):
             raise ProjectNotFound(project_id)
@@ -317,12 +322,12 @@ class DeleteProjectCommandService:
             log.exception("The PDFs of project %s could not be deleted", project_id)
             pdfs = 0
 
+        vector_layers = contents["vector_layers"]
         log.info("Project %s deleted: %d layer(s), %d flight(s), %d report(s), %d PDF, "
-                 "%d fragment(s), %d message(s)", project_id, withdrawn, contents["flights"],
+                 "%d fragment(s), %d message(s)", project_id, vector_layers, contents["flights"],
                  contents["reports"], pdfs, contents["fragments"], contents["messages"])
         t = self._t
-        parts = [t("project.deleted.layers", count=withdrawn)] if withdrawn else []
-        vector_layers = contents.get("vector_layers") or 0
+        parts = []
         if vector_layers:
             parts.append(t("project.deleted.vector-layers", count=vector_layers))
         if contents["reports"] or pdfs:
@@ -331,7 +336,6 @@ class DeleteProjectCommandService:
             parts.append(t("project.deleted.fragments", count=contents["fragments"]))
         return {
             "deleted": True,
-            "withdrawnLayers": withdrawn,
             "vectorLayers": vector_layers,
             "flights": contents["flights"],
             "reports": contents["reports"],

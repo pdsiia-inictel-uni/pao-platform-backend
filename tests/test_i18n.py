@@ -51,16 +51,15 @@ def test_numbers_follow_the_language():
 
 
 def test_nested_messages_are_localized_in_the_current_language():
-    message = Message.of("upload.single-band-not-color", bands=1, minimum=3,
-                         product=Message.of("product-type.HEATMAP.one"))
+    message = Message.of("project.deleted.with", parts=Message.of("asset.heatmap_visual"))
     token = use_language("es")
     try:
         text = localize({"notes": [message]})["notes"][0]
     finally:
         restore_language(token)
-    assert "mapa de calor" in text and "1 banda(s)" in text
+    assert text == "Proyecto eliminado junto con Heatmap visual."
 
 
 def test_stored_messages_round_trip():
-    message = Message.of("kmz.warning.mosaic", tiles=4, width=10, height=20)
+    message = Message.of("kml.note.added", count=4)
     assert Message.from_dict(message.as_dict()) == message

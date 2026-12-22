@@ -68,7 +68,7 @@ def unpublish(project_id: ProjectId, _: Editor, s: Services = Depends(services))
 
 
 @router.delete("/{project_id}", summary="Deletes a project and everything in it",
-               description="Withdraws its layers from GeoServer (publication and files) and "
+               description="Deletes its KML layer and "
                            "deletes flights, reports, extracted data, semantic index fragments, "
                            "chat conversations and its PDF files.")
 def delete(project_id: ProjectId, _: Editor, s: Services = Depends(services)):

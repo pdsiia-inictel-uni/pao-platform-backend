@@ -12,17 +12,14 @@ from typing import BinaryIO
 from geoportal.projects.application.query_services import ProjectQueryService
 from geoportal.shared.domain.messages import Message
 from geoportal.shared.domain.value_objects import LayerSlug
-from geoportal.uploads.domain.model.value_objects import title_from_filename
 from geoportal.vectors.application.outbound_services import KmlReader
-from geoportal.vectors.domain.exceptions import VectorLayerNotFound
+from geoportal.vectors.domain.exceptions import VectorLayerAlreadyUploaded, VectorLayerNotFound
 from geoportal.vectors.domain.model.aggregates import VectorLayer, new_vector_slug
-from geoportal.vectors.domain.model.value_objects import GeometryFamily
+from geoportal.vectors.domain.model.value_objects import GeometryFamily, title_from_filename
 from geoportal.vectors.domain.repositories import VectorLayerRepository
 from geoportal.vectors.domain.services import VectorPolicy
 
 log = logging.getLogger(__name__)
-
-_DEFAULT_TITLE = "KML layer"
 
 
 @dataclass(frozen=True)
@@ -51,10 +48,13 @@ class VectorLayerCommandService:
 
     def upload(self, file: UploadedVector) -> AcceptedVector:
         self._projects.require(file.project_id)
+        if self._repository.of_project(file.project_id):
+            raise VectorLayerAlreadyUploaded()
         self._policy.require_quota(self._repository.count_by_source(file.source_ip))
 
         limits = self._policy.limits
         data = file.content.read(limits.max_size_bytes + 1)
+        self._policy.require_kml(data)
         self._policy.require_admissible_size(len(data))
 
         content = self._reader.read(data, limits)
@@ -63,7 +63,7 @@ class VectorLayerCommandService:
 
         layer = self._repository.save(VectorLayer(
             id=None, slug=new_vector_slug(), project_id=file.project_id,
-            title=title_from_filename(file.original_name, _DEFAULT_TITLE),
+            title=title_from_filename(file.original_name),
             feature_count=len(content.features),
             point_count=content.count(GeometryFamily.POINT),
             line_count=content.count(GeometryFamily.LINE),

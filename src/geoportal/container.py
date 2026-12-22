@@ -16,14 +16,11 @@ from geoportal.analysis.domain.services import (
     PixelSampleAssembler,
     UtmConverter,
 )
-from geoportal.analysis.infrastructure.acl.queryable_layers import CatalogAndUploads
+from geoportal.analysis.infrastructure.acl.queryable_layers import CatalogLayers
 from geoportal.analysis.infrastructure.geoserver.feature_info import GeoServerFeatureInfo
 from geoportal.catalog.application.query_services import RasterLayerQueryService
 from geoportal.catalog.infrastructure.persistence.repositories import SqlRasterLayerRepository
-from geoportal.geoservices.infrastructure.geoserver.rest_client import (
-    GeoServerRestPublisher,
-    read_client,
-)
+from geoportal.geoservices.infrastructure.geoserver.rest_client import read_client
 from geoportal.identity.application.command_services import (
     AdministratorBootstrap,
     AuthenticationService,
@@ -64,13 +61,9 @@ from geoportal.reports.application.query_services import (
     ProjectSummaryQueryService,
 )
 from geoportal.reports.infrastructure.persistence.extraction import PdfReportExtractor
-from geoportal.reports.infrastructure.persistence.flights import (
-    SqlProjectFlights,
-    SqlProjectRasters,
-)
+from geoportal.reports.infrastructure.persistence.flights import SqlProjectFlights
 from geoportal.reports.infrastructure.storage.disk_report_storage import DiskReportStorage
-from geoportal.shared.domain.value_objects import LayerName, LayerSlug
-from geoportal.shared.infrastructure.configuration import MB, Settings, settings
+from geoportal.shared.infrastructure.configuration import Settings, settings
 from geoportal.shared.infrastructure.database import connection
 from geoportal.shared.infrastructure.i18n import RequestTranslator
 from geoportal.shared.infrastructure.ollama import Ollama
@@ -78,17 +71,6 @@ from geoportal.shared.infrastructure.viewer_context import current_viewer
 from geoportal.territory.infrastructure.geojson.political_division import (
     GeoJsonPoliticalDivision,
 )
-from geoportal.uploads.application.command_services import UploadLayerCommandService
-from geoportal.uploads.domain.model.value_objects import UploadLimits
-from geoportal.uploads.domain.services import UploadPolicy
-from geoportal.uploads.infrastructure.geotiff.header_inspector import GeoTiffHeaderInspector
-from geoportal.uploads.infrastructure.kmz.conversion import (
-    KmzReader,
-    KmzToWorldImageConverter,
-    MosaicComposer,
-)
-from geoportal.uploads.infrastructure.persistence.repositories import SqlUploadRepository
-from geoportal.uploads.infrastructure.storage.temporary_storage import TemporaryUploadStorage
 from geoportal.vectors.application.command_services import VectorLayerCommandService
 from geoportal.vectors.application.query_services import VectorLayerQueryService
 from geoportal.vectors.domain.model.value_objects import VectorLimits
@@ -154,36 +136,14 @@ def build(cfg: Settings | None = None) -> Services:
     geoserver_reader = read_client(cfg.app_geoserver_url, cfg.app_geoserver_user,
                                    cfg.app_geoserver_password, cfg.app_geoserver_connect_timeout,
                                    cfg.app_geoserver_read_timeout)
-    publisher = GeoServerRestPublisher(cfg.app_geoserver_url, cfg.app_upload_geoserver_user,
-                                       cfg.app_upload_geoserver_password,
-                                       cfg.app_geoserver_connect_timeout,
-                                       cfg.app_upload_publish_timeout,
-                                       (cfg.app_geoserver_user, cfg.app_geoserver_password))
     ollama = Ollama(cfg.app_ollama_url, cfg.app_ollama_model, cfg.app_ollama_embedding_model,
                     cfg.app_ollama_chat_timeout)
     tasks = ThreadedBackgroundTasks()
 
     # --- repositories -----------------------------------------------------------------
     raster_layers = SqlRasterLayerRepository(connection)
-    uploads = SqlUploadRepository(connection)
     projects = SqlProjectRepository(connection)
     flights = SqlProjectFlights(connection)
-    rasters = SqlProjectRasters(connection)
-
-    # uploads
-    policy = UploadPolicy(UploadLimits(
-        cfg.max_upload_size, cfg.app_upload_max_megapixels, cfg.app_upload_min_bands,
-        cfg.app_upload_max_bands, cfg.app_upload_max_per_source))
-    converter = KmzToWorldImageConverter(
-        KmzReader(cfg.app_upload_kmz_max_entries, cfg.app_upload_kmz_max_uncompressed_mb * MB),
-        MosaicComposer(cfg.app_upload_kmz_mosaic_megapixels))
-    upload_layer = UploadLayerCommandService(uploads, TemporaryUploadStorage(),
-                                             GeoTiffHeaderInspector(), converter, publisher,
-                                             policy, cfg.app_upload_workspace, now)
-
-    def withdraw_layer(slug: str, wms_layer: str) -> bool:
-        publisher.unpublish(LayerName.from_qualified(wms_layer, cfg.app_upload_workspace))
-        return uploads.delete(LayerSlug(slug))
 
     # projects and reports
     project_queries = ProjectQueryService(projects, current_viewer)
@@ -195,6 +155,7 @@ def build(cfg: Settings | None = None) -> Services:
         VectorPolicy(VectorLimits(cfg.max_vector_size, cfg.app_vector_max_features,
                                   cfg.app_vector_max_vertices, cfg.app_upload_max_per_source)),
         now)
+    vector_layers = VectorLayerQueryService(project_queries, vectors)
     context = FlightContext(project_queries, flights)
     report_storage = DiskReportStorage(cfg.reports_directory)
     extractor = PdfReportExtractor(connection, report_storage.relative)
@@ -206,8 +167,9 @@ def build(cfg: Settings | None = None) -> Services:
                             index, RequestTranslator(REPORT_LANGUAGE))
 
     reports = ReportCommandService(project_queries, report_storage, extractor, flights, tasks,
-                                   indexer, cfg.max_report_size, cfg.app_reports_preview_minutes)
-    flight_queries = FlightQueryService(project_queries, context, extractor, rasters)
+                                   indexer, cfg.max_report_size, cfg.app_reports_preview_minutes,
+                                   vector_layers)
+    flight_queries = FlightQueryService(project_queries, context, extractor)
     chat = ReportChatService(embeddings, index, OllamaAnswerWriter(ollama),
                              SqlConversations(connection), flight_queries.require_chat_available,
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
@@ -217,31 +179,28 @@ def build(cfg: Settings | None = None) -> Services:
     users = SqlUserRepository(connection)
     sessions = SqlSessionRepository(connection)
     hasher, secrets = Argon2PasswordHasher(), TokenSecrets()
-    delete_project = DeleteProjectCommandService(projects, rasters, withdraw_layer,
-                                                 report_storage, t)
+    delete_project = DeleteProjectCommandService(projects, report_storage, t)
     authentication = AuthenticationService(
         users, sessions, hasher, secrets,
         LoginThrottle(cfg.app_login_max_failures, cfg.app_login_lockout_minutes * 60),
         now, cfg.app_session_hours)
 
-    vector_layers = VectorLayerQueryService(project_queries, vectors)
     return Services(
         settings=cfg,
         raster_layers=RasterLayerQueryService(raster_layers),
         pixels=PixelQueryService(
-            CatalogAndUploads(raster_layers, uploads),
+            CatalogLayers(raster_layers),
             GeoServerFeatureInfo(geoserver_reader, cfg.app_geoserver_pixel_window,
                                  cfg.app_geoserver_default_gsd_cm),
             PixelSampleAssembler(NoDataPixelPolicy(), UtmConverter()), now),
         project_queries=project_queries,
         project_commands=ProjectCommandService(projects, project_queries),
         delete_project=delete_project,
-        project_uploads=ProjectUploadCommandService(project_queries, reports, upload_layer,
-                                                    vector_commands, flights, rasters),
+        project_uploads=ProjectUploadCommandService(project_queries, reports, vector_commands),
         reports=reports,
         flights=flight_queries,
         flight_context=context,
-        project_summary=ProjectSummaryQueryService(project_queries, rasters, vector_layers,
+        project_summary=ProjectSummaryQueryService(project_queries, vector_layers,
                                                    extractor,
                                                    GeoJsonPoliticalDivision(), t),
         chat=chat,

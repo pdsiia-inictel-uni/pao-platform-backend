@@ -15,6 +15,8 @@ class ErrorCode:
 
     UNKNOWN_TEMPLATE = "UNKNOWN_TEMPLATE"
     UNREADABLE_PDF = "UNREADABLE_PDF"
+    INVALID_DATA = "INVALID_DATA"  # Telepalma PDF whose embedded data is not valid
+    UNSUPPORTED_VERSION = "UNSUPPORTED_VERSION"
     NO_FLIGHT = "NO_FLIGHT"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
@@ -104,6 +106,7 @@ class ParsedReport:
     error_code: str | None = None
     error_message: str | None = None
     raw_text: str = ""
+    skipped_images: int = 0  # images the report counts but does not list
 
     def fact(self, fact_key: str) -> SummaryFact | None:
         """Read shortcut, mostly for the tests."""

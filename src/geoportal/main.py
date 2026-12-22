@@ -41,8 +41,7 @@ async def lifespan(_: FastAPI):
     s.administrator.ensure(cfg.app_admin_first_names, cfg.app_admin_last_names,
                            cfg.app_admin_email, cfg.app_admin_password)
     s.authentication.purge_expired()
-    log.info("Geoportal ready; PDF reports in %s; layers in GeoServer (%s)",
-             s.settings.reports_directory, s.settings.app_upload_workspace)
+    log.info("Geoportal ready; PDF reports in %s", s.settings.reports_directory)
     yield
     s.tasks.close()
     close_pool()
@@ -58,8 +57,7 @@ def create_app() -> FastAPI:
         title="Aguajal geoportal — API",
         version="v1",
         description=("Catalog of orthophotos and raster value queries, projects, upload of PDF "
-                     "reports (with preview), KMZ/GeoTIFF layers and vector KML layers, per-image "
-                     "results and a chat "
+                     "reports (with preview) and vector KML layers, per-image results and a chat "
                      "with semantic search over the PDF of a flight.\n\nMessages follow the "
                      "`Accept-Language` header (English by default, Spanish supported).\n\n"
                      "Reading published projects is open, subject to a per-IP quota. Creating, "
@@ -83,8 +81,8 @@ def create_app() -> FastAPI:
         quota=ClientQuota(cfg.app_rate_limit_upload_capacity, cfg.app_rate_limit_upload_period,
                           cfg.app_rate_limit_max_clients),
         concurrent=cfg.app_upload_max_concurrent,
-        # The combined upload accepts PDF + layer; the others, only a PDF.
-        max_size=lambda path: (cfg.max_upload_size + cfg.max_report_size + 5 * MB
+        # The combined upload accepts PDF + KML; the others, only a PDF.
+        max_size=lambda path: (cfg.max_vector_size + cfg.max_report_size + 5 * MB
                                if path.endswith("/uploads") else cfg.max_report_size + MB),
         general_max_size=2 * MB)
     app.add_middleware(

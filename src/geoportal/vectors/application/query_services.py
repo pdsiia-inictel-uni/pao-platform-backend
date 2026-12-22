@@ -20,6 +20,10 @@ class VectorLayerQueryService:
         self._projects.require(project_id)
         return self._repository.of_project(project_id)
 
+    def palms_by_species(self, project_id: int) -> dict[str, int]:
+        """Palms of a Telepalma KML by the name of their species; empty for any other KML."""
+        return self._repository.attribute_counts(project_id, "especie")
+
     def feature_collection(self, project_id: int, slug: str) -> dict[str, Any]:
         """GeoJSON (RFC 7946: WGS84, longitude first) of a layer of THIS project."""
         self._projects.require(project_id)

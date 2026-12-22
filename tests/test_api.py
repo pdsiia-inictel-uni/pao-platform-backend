@@ -3,35 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from .conftest import PARINARI_V4
+from .conftest import PARINARI_V4, TELEPALMA, TELEPALMA_KML
 
 pytestmark = pytest.mark.db
 
 ADMIN_EMAIL = "admin@geoportal.test"
 ADMIN_FIRST_PASSWORD = "first start passphrase"
 ADMIN_PASSWORD = "a long admin passphrase"
-
-
-class _Publisher:
-    def __init__(self):
-        self.published, self.withdrawn = [], []
-        self.down = False
-
-    def publish(self, name, file, format):
-        self.published.append(name.qualified)
-
-    def unpublish(self, name):
-        if self.down:
-            from geoportal.shared.application.exceptions import MapServerUnavailable
-            raise MapServerUnavailable("GeoServer does not answer")
-        self.withdrawn.append(name.qualified)
 
 
 class _Embeddings:
@@ -105,19 +90,9 @@ def environment(tmp_path_factory):
 
     from geoportal import container
     from geoportal.main import create_app
-    from geoportal.shared.domain.value_objects import LayerName, LayerSlug
 
     container.services.cache_clear()
     s = container.services()
-    publisher = _Publisher()
-    upload_layer = s.project_uploads._upload_layer
-    upload_layer._publisher = publisher
-
-    def withdraw(slug, wms):
-        publisher.unpublish(LayerName.from_qualified(wms, "uploads"))
-        return upload_layer._repository.delete(LayerSlug(slug))
-
-    s.delete_project._withdraw_layer = withdraw
     s.reports._tasks = _Synchronous()
     s.indexer._embeddings = _Embeddings()
     s.chat._embeddings = _Embeddings()
@@ -130,7 +105,7 @@ def environment(tmp_path_factory):
         assert client.put("/api/v1/auth/me/password", json={
             "currentPassword": ADMIN_FIRST_PASSWORD,
             "newPassword": ADMIN_PASSWORD}).status_code == 200
-        yield client, publisher, data / "reports"
+        yield client, data / "reports"
 
     database.close_pool()
     container.services.cache_clear()
@@ -140,21 +115,6 @@ def environment(tmp_path_factory):
         else:
             os.environ[key] = value
     settings.cache_clear()
-
-
-def _geotiff() -> bytes:
-    from PIL import Image
-    from PIL.TiffImagePlugin import ImageFileDirectory_v2
-    ifd = ImageFileDirectory_v2()
-    ifd[33550] = (0.5, 0.5, 0.0)
-    ifd.tagtype[33550] = 12
-    ifd[33922] = (0.0, 0.0, 0.0, 556_000.0, 9_490_500.0, 0.0)
-    ifd.tagtype[33922] = 12
-    ifd[34735] = (1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 32718)
-    ifd.tagtype[34735] = 3
-    b = io.BytesIO()
-    Image.new("RGBA", (100, 100), (1, 2, 3, 255)).save(b, format="TIFF", tiffinfo=ifd)
-    return b.getvalue()
 
 
 def _events(response) -> list[tuple[str, dict]]:
@@ -168,8 +128,8 @@ def _events(response) -> list[tuple[str, dict]]:
 SPANISH = {"Accept-Language": "es-PE,es;q=0.9"}
 
 
-def test_complete_flow(environment):
-    c, publisher, reports = environment
+def test_complete_flow(environment, monkeypatch):
+    c, reports = environment
     A = "/api/v1/projects"
 
     # --- projects ----------------------------------------------------------------
@@ -226,54 +186,78 @@ def test_complete_flow(environment):
     assert result["verified"] and result["sources"][0]["ref"] == "F1"
     assert c.post(f"{A}/{other}/flights/{fid}/chat", json={"question": "hello"}).status_code == 404
 
-    # --- replacing the report archives the previous one ------------------------------
-    t2 = c.post(f"{A}/{pid}/reports/previews",
-                files={"report": ("report.pdf", pdf, "application/pdf")}).json()
-    assert t2["flight"]["hasReport"] and t2["notes"]
-    confirmed2 = c.post(f"{A}/{pid}/reports/previews/{t2['token']}/confirm").json()
-    assert confirmed2["report"]["archivedPreviousFile"]
-    t3 = c.post(f"{A}/{pid}/reports/previews",
-                files={"report": ("r.pdf", pdf, "application/pdf")}).json()["token"]
-    assert c.delete(f"{A}/{pid}/reports/previews/{t3}").status_code == 204
-    assert c.get(f"{A}/{pid}/reports/previews/{t3}").status_code == 404
+    # --- a single report per project -------------------------------------------------
+    def upload_preview():
+        return c.post(f"{A}/{pid}/reports/previews", headers=SPANISH,
+                      files={"report": ("report.pdf", pdf, "application/pdf")})
 
-    # --- layer: published, linked to the only flight and withdrawn with the project ----
-    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("heatmap_cobertura_pct.tif", _geotiff())},
-               data={"type": "ORTHOMOSAIC"})
-    assert r.status_code == 201, r.text
-    assert r.json()["flightId"] == fid and publisher.published
-    assert r.json()["layer"]["slug"].startswith("upload-")
-    layers = c.get(f"{A}/{pid}/layers", headers=SPANISH).json()
-    assert layers[0]["flightCode"] == "parinari-z1-v4" and layers[0]["bands"] == 4
-    assert layers[0]["productLabel"] == "Ortomosaico de dron"
-    assert c.post(f"{A}/{pid}/uploads", data={"type": "LIDAR"},
-                  files={"layer": ("a.tif", _geotiff())}).status_code == 422
+    r = upload_preview()
+    assert r.status_code == 409 and "ya tiene su reporte PDF" in r.json()["message"]
+    r = c.post(f"{A}/{pid}/uploads", files={"report": ("report.pdf", pdf, "application/pdf"),
+                                            "layer": ("a.kml", _KML)})
+    assert r.status_code == 409
+    assert c.get(f"{A}/{pid}/vector-layers").json() == []  # nothing is left half done
+
+    # --- only one that could not be processed gives its place --------------------------
+    import psycopg
+
+    from geoportal import container
+    extractor = container.services().reports._extractor
+
+    def _broken(path):
+        raise OSError("disk")
+
+    for failure in ("status = 'FAILED', error_code = 'INTERNAL_ERROR'", "index_status = 'FAILED'"):
+        with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+            conn.execute(f"UPDATE rag.reports SET {failure} WHERE project_id = %s", (pid,))
+        t2, late, t3, broken = (upload_preview().json() for _ in range(4))
+        assert t2["flight"]["hasReport"] and "no se pudo procesar" in t2["notes"][0]
+        assert c.delete(f"{A}/{pid}/reports/previews/{t3['token']}").status_code == 204
+        assert c.get(f"{A}/{pid}/reports/previews/{t3['token']}").status_code == 404
+        # If the new one cannot be registered, the failed one stays: row and file.
+        before = {f.name for f in (reports / str(pid)).glob("*.pdf")}
+        with monkeypatch.context() as m, pytest.raises(OSError):
+            m.setattr(extractor, "_relative", _broken)
+            c.post(f"{A}/{pid}/reports/previews/{broken['token']}/confirm")
+        assert {f.name for f in (reports / str(pid)).glob("*.pdf")} == before
+        assert len(c.get(f"{A}/{pid}/flights").json()) == 1
+        # Confirmed: only the new PDF is left.
+        r = c.post(f"{A}/{pid}/reports/previews/{t2['token']}/confirm", headers=SPANISH)
+        assert "Se eliminó el reporte anterior, que no se pudo procesar." in r.json()["notes"]
+        assert [f.stem for f in (reports / str(pid)).glob("*.pdf")] == [r.json()["report"]["reportId"]]
+        # A preview opened before does not get in once there is a valid report.
+        assert c.post(f"{A}/{pid}/reports/previews/{late['token']}/confirm").status_code == 409
+    assert [f["reportStatus"] for f in c.get(f"{A}/{pid}/flights").json()] == ["READY"]
+
+    # --- only KML layers: images are refused and nothing is registered ------------------
+    for name, content, word in (("a.kml", b"II*\x00" + b"\0" * 60, "TIFF"),
+                                ("a.kmz", b"PK\x03\x04" + b"\0" * 60, "KMZ")):
+        r = c.post(f"{A}/{pid}/uploads", files={"layer": (name, content)}, headers=SPANISH)
+        assert r.status_code == 422 and word in r.json()["message"]
+    for gone in (f"{A}/{pid}/layers", f"{A}/{pid}/flights/{fid}/validation"):
+        assert c.get(gone).status_code == 404
+
+    # --- summary ----------------------------------------------------------------------
     project_summary = c.get(f"{A}/{pid}/summary").json()
-    assert project_summary["layers"] == 1 and project_summary["chat"]["available"]
-    assert "brings together 1 layer" in project_summary["text"]
-    assert "reúne 1 capa" in c.get(f"{A}/{pid}/summary", headers=SPANISH).json()["text"]
+    assert project_summary["layers"] == 0 and project_summary["chat"]["available"]
+    assert "does not have its KML layer yet; its report places" in project_summary["text"]
+    assert c.post(f"{A}/{pid}/uploads", files={"layer": ("a.kml", _KML)}).status_code == 201
+    project_summary = c.get(f"{A}/{pid}/summary", headers=SPANISH).json()
+    assert project_summary["layers"] == 1 and "tiene su capa KML" in project_summary["text"]
 
-    # --- delete: with GeoServer down nothing is deleted -------------------------------
     assert (reports / str(pid)).is_dir()
-    publisher.down = True
-    r = c.delete(f"{A}/{pid}")
-    assert r.status_code == 503
-    assert c.get(f"{A}/{pid}/layers").json()  # the project and its layer remain intact
-    publisher.down = False
-
     # --- delete: EVERYTHING of the project disappears ---------------------------------
     deleted = c.delete(f"{A}/{pid}").json()
-    assert deleted["withdrawnLayers"] == 1 and publisher.withdrawn
+    assert deleted["vectorLayers"] == 1
     assert deleted["reports"] == 1 and deleted["fragments"] > 200 and deleted["chatMessages"] >= 2
-    assert deleted["deletedPdfs"] >= 2  # the current one and the replaced one
+    assert deleted["deletedPdfs"] >= 1
     assert not (reports / str(pid)).exists()
-    import psycopg
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         for table, column in (("rag.fragments", "project_id"), ("rag.reports", "project_id"),
                               ("rag.image_results", "project_id"),
                               ("rag.summary_facts", "project_id"),
                               ("rag.chat_sessions", "project_id"), ("flights", "project_id"),
-                              ("uploads", "project_id")):
+                              ("vector_layers", "project_id")):
             n = conn.execute(f"SELECT count(*) FROM {table} WHERE {column} = %s", (pid,)).fetchone()[0]
             assert n == 0, f"{table} keeps {n} row(s) of the project"
     assert c.delete(f"{A}/{pid}").status_code == 404
@@ -292,30 +276,64 @@ _KML = """<?xml version="1.0" encoding="UTF-8"?>
 </Document></kml>""".encode()
 
 
+def test_telepalma_report_and_layer(environment):
+    c, _ = environment
+    A = "/api/v1/projects"
+    pdf, kml = TELEPALMA.read_bytes(), TELEPALMA_KML.read_bytes()
+    other = kml.replace("<value>Huasaí</value>".encode(), "<value>Aguaje</value>".encode())
+
+    # --- PDF and KML of the same flight, in one gesture ------------------------------
+    pid = c.post(A, json={"name": "Inventario Telepalma"}).json()["id"]
+    r = c.post(f"{A}/{pid}/uploads", headers=SPANISH,
+               files={"report": ("informe_vuelo.pdf", pdf), "layer": ("palmeras.kml", kml)})
+    assert r.status_code == 201 and r.json()["flightCode"] == "prueba-z1-v1"
+    assert r.json()["layer"]["features"] == 90 and r.json()["report"]["images"] == 18
+    assert not any("no coinciden" in n for n in r.json()["notes"])
+    flight = c.get(f"{A}/{pid}/flights").json()[0]
+    assert flight["chatAvailable"] and flight["templateVersion"] == "telepalma-1"
+    points = c.get(f"{A}/{pid}/flights/{flight['flightId']}/image-results.geojson").json()["features"]
+    assert len(points) == 16 and points[0]["properties"]["coverage_pct"] is None
+    assert c.get(f"{A}/{pid}/flights/{flight['flightId']}/report/pages/3").status_code == 200
+    r = c.post(f"{A}/{pid}/flights/{flight['flightId']}/chat", headers=SPANISH,
+               json={"question": "cuántas palmeras hay de cada especie"})
+    result = _events(r)[-2][1]
+    assert result["verified"]
+    assert any(": 41 palmeras" in s["excerpt"] and s["page"] == 1 for s in result["sources"])
+
+    # --- of different flights: it is warned, whichever arrives first ------------------
+    pid = c.post(A, json={"name": "Mezcla"}).json()["id"]
+    c.post(f"{A}/{pid}/uploads", files={"layer": ("palmeras.kml", other)})
+    preview = c.post(f"{A}/{pid}/reports/previews", headers=SPANISH, files={"report": ("i.pdf", pdf)}).json()
+    assert preview["images"] == {"total": 18, "ok": 16, "failed": 2, "pending": 0}
+    assert [w["code"] for w in preview["warnings"]] == ["PALMS_MISMATCH"]
+    assert "Huasaí: 41" in preview["warnings"][0]["message"]
+    pid = c.post(A, json={"name": "Mezcla al revés"}).json()["id"]
+    c.post(f"{A}/{pid}/uploads", files={"report": ("i.pdf", pdf)})
+    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("palmeras.kml", other)}, headers=SPANISH)
+    assert r.status_code == 201 and any("no coinciden" in n for n in r.json()["notes"])
+
+
 def test_vector_layers(environment):
-    c, publisher, _ = environment
+    c, _ = environment
     A = "/api/v1/projects"
     pid = c.post(A, json={"name": "Linderos"}).json()["id"]
     other = c.post(A, json={"name": "Otro"}).json()["id"]
-    published_before = len(publisher.published)
 
-    # --- upload through the same route as the rasters; the name does not decide -----
+    # --- the name does not decide, the content does --------------------------------------
     r = c.post(f"{A}/{pid}/uploads", files={"layer": ("linderos.tif", _KML)},
-               data={"type": "HEATMAP"}, headers=SPANISH)
+               headers=SPANISH)
     assert r.status_code == 201, r.text
     body = r.json()
-    assert body["layer"]["kind"] == "VECTOR" and body["layer"]["features"] == 2
+    assert body["layer"]["features"] == 2
     assert body["layer"]["title"] == "linderos" and body["layer"]["slug"].startswith("vector-")
     assert body["notes"][0] == "La capa KML se añadió al proyecto con 2 elemento(s)."
     assert any("NetworkLink" in n for n in body["notes"])
-    assert len(publisher.published) == published_before  # GeoServer is not touched
     slug = body["layer"]["slug"]
 
     layers = c.get(f"{A}/{pid}/vector-layers").json()
     assert [(v["slug"], v["polygonCount"], v["pointCount"]) for v in layers] == [(slug, 1, 1)]
     assert layers[0]["extent"] == {"minLon": -74.5, "minLat": -4.6, "maxLon": -74.4,
                                    "maxLat": -4.5}
-    assert c.get(f"{A}/{pid}/layers").json() == []  # the raster list is not mixed
     assert next(p for p in c.get(A).json() if p["id"] == pid)["vectorLayers"] == 1
 
     r = c.get(f"{A}/{pid}/vector-layers/{slug}/features.geojson")
@@ -332,17 +350,29 @@ def test_vector_layers(environment):
     assert c.delete(f"{A}/{other}/vector-layers/{slug}").status_code == 404
     assert c.get(f"{A}/{other}/vector-layers").json() == []
 
+    # --- a single KML per project; the database also refuses it -------------------------
+    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("second.kml", _KML)}, headers=SPANISH)
+    assert r.status_code == 409 and "ya tiene su capa KML" in r.json()["message"]
+    assert len(c.get(f"{A}/{pid}/vector-layers").json()) == 1
+    from geoportal import container
+    from geoportal.vectors.domain.exceptions import VectorLayerAlreadyUploaded
+    from geoportal.vectors.domain.model.aggregates import new_vector_slug
+    repository = container.services().vector_commands._repository
+    twin = replace(repository.of_project(pid)[0], id=None, slug=new_vector_slug())
+    with pytest.raises(VectorLayerAlreadyUploaded):
+        repository.save(twin, [])
+
     # --- rejections that say what to fix -----------------------------------------------
-    r = c.post(f"{A}/{pid}/uploads", files={"layer": (
+    r = c.post(f"{A}/{other}/uploads", files={"layer": (
         "x.kml", b'<kml><Document><GroundOverlay><Icon><href>a.png</href></Icon>'
                  b'</GroundOverlay></Document></kml>')})
-    assert r.status_code == 422 and "KMZ" in r.json()["message"]
-    r = c.post(f"{A}/{pid}/uploads", files={"layer": (
+    assert r.status_code == 422 and "does not accept images" in r.json()["message"]
+    r = c.post(f"{A}/{other}/uploads", files={"layer": (
         "x.kml", b'<?xml version="1.0"?><!DOCTYPE kml [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
                  b'<kml>&x;</kml>')})
     assert r.status_code == 422 and "DOCTYPE" in r.json()["message"]
-    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("x.kml", b"<gpx/>")})
-    assert r.status_code == 422 and "KML (.kml)" in r.json()["message"]
+    r = c.post(f"{A}/{other}/uploads", files={"layer": ("x.kml", b"<gpx/>")})
+    assert r.status_code == 422 and "KML layer (.kml)" in r.json()["message"]
 
     # --- delete one layer, then the project takes the rest with it ---------------------
     assert c.delete(f"{A}/{pid}/vector-layers/{slug}").status_code == 204
@@ -359,8 +389,45 @@ def test_vector_layers(environment):
                             ).fetchone()[0] == 0
 
 
+def test_delete_the_report(environment):
+    c, reports = environment
+    A = "/api/v1/projects"
+    pid = c.post(A, json={"name": "Wrong PDF"}).json()["id"]
+    other = c.post(A, json={"name": "Neighbour"}).json()["id"]
+
+    def upload():
+        r = c.post(f"{A}/{pid}/uploads", files={"report": ("r.pdf", PARINARI_V4.read_bytes())})
+        assert r.status_code == 201, r.text
+        return r.json()["flightId"]
+
+    fid = upload()
+    assert c.post(f"{A}/{pid}/uploads", files={"layer": ("a.kml", _KML)}).status_code == 201
+    assert c.get(f"{A}/{pid}/flights/{fid}/report/pages/1").status_code == 200
+    assert c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "aguaje"}).status_code == 200
+
+    route = f"{A}/{pid}/flights/{fid}/report"
+    assert c.delete(f"{A}/{other}/flights/{fid}/report").status_code == 404
+    from fastapi.testclient import TestClient
+    assert TestClient(c.app).delete(route).status_code in (401, 404)  # a visitor cannot
+    assert len(c.get(f"{A}/{pid}/flights").json()) == 1
+
+    # A copy archived by an earlier version goes too.
+    (reports / str(pid) / "0b8f6b1e-6f0a-4a55-9d0c-0c8f0e6f7a11.20261201-101500.pdf").write_bytes(b"%PDF-")
+    assert c.delete(route).status_code == 204
+    assert c.get(f"{A}/{pid}/flights").json() == []
+    assert list((reports / str(pid)).iterdir()) == []  # neither the PDF nor its pages
+    assert len(c.get(f"{A}/{pid}/vector-layers").json()) == 1  # the KML stays
+    import psycopg
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        for table in ("rag.reports", "rag.fragments", "rag.image_results", "rag.chat_sessions"):
+            assert conn.execute(f"SELECT count(*) FROM {table} WHERE project_id = %s",
+                                (pid,)).fetchone()[0] == 0, table
+    assert c.delete(route).status_code == 404
+    assert upload() != fid  # the right one can be uploaded now
+
+
 def test_body_too_large_and_errors(environment):
-    c, _, _ = environment
+    c, _ = environment
     r = c.post("/api/v1/projects/1/reports/previews", content=b"x" * 10,
                headers={"Content-Length": str(500 * 1024 * 1024),
                         "Content-Type": "multipart/form-data; boundary=x"})
@@ -384,7 +451,7 @@ def test_publishers_and_visibility(environment):
 
     from geoportal.main import create_app
 
-    c, _, _ = environment
+    c, _ = environment
     A, U = "/api/v1/projects", "/api/v1/users"
 
     # --- the administrator ------------------------------------------------------------
@@ -510,7 +577,7 @@ def test_publishers_and_visibility(environment):
 
 
 def test_own_profile_and_lockout(environment):
-    c, _, _ = environment
+    c, _ = environment
     r = c.put("/api/v1/auth/me", json={"firstNames": "Néstor", "lastNames": "Velarde",
                                        "email": "Admin@Geoportal.test"})
     assert r.status_code == 200 and r.json()["email"] == ADMIN_EMAIL

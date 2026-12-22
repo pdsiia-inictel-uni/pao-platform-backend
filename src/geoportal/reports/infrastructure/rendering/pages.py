@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import pypdfium2 as pdfium
 
+from geoportal.reports.infrastructure.pdfium import LOCK
 from geoportal.shared.domain.exceptions import ResourceNotFound
 
 _SCALE = 1.5  # ~108 dpi: readable on screen without weighing more than ~200 KB per page
 _MAX_PAGES = 500
-_lock = threading.Lock()  # pdfium is not thread safe
 
 
 def page_png(pdf: Path, number: int, cache: Path) -> Path:
@@ -21,7 +20,7 @@ def page_png(pdf: Path, number: int, cache: Path) -> Path:
     target = cache / f"{pdf.stem}.p{number}.png"
     if target.is_file():
         return target
-    with _lock:
+    with LOCK:
         document = pdfium.PdfDocument(str(pdf))
         try:
             if number > len(document):

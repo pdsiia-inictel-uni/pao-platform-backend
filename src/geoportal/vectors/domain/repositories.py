@@ -12,7 +12,9 @@ from geoportal.vectors.domain.model.value_objects import VectorFeature
 
 class VectorLayerRepository(Protocol):
     def save(self, layer: VectorLayer, features: Sequence[VectorFeature]) -> VectorLayer:
-        """The layer and ALL its features, in a single transaction."""
+        """The layer and ALL its features, in a single transaction.
+
+        Raises `VectorLayerAlreadyUploaded` if the project already has one."""
 
     def of_project(self, project_id: int) -> list[VectorLayer]: ...
 
@@ -21,6 +23,9 @@ class VectorLayerRepository(Protocol):
 
     def features(self, layer_id: int) -> list[dict[str, Any]]:
         """GeoJSON features, in the order of the file."""
+
+    def attribute_counts(self, project_id: int, attribute: str) -> dict[str, int]:
+        """How many features of the project have each value of an attribute."""
 
     def delete(self, project_id: int, slug: LayerSlug) -> bool: ...
 

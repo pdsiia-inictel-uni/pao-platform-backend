@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 from uuid import UUID
 
-from geoportal.reports.domain.model.value_objects import FlightReference, PublishedRaster
+from geoportal.reports.domain.model.value_objects import FlightReference
 
 
 @dataclass(frozen=True)
@@ -37,10 +37,8 @@ class ReportStorage(Protocol):
     def save(self, project_id: int, report_id: UUID, content: BinaryIO,
              limit_bytes: int) -> StoredReport: ...
 
-    def archive(self, project_id: int, report_id: UUID) -> Path | None:
-        """Renames with a timestamp. The original PDFs are never deleted when replaced."""
-
-    def delete(self, project_id: int, report_id: UUID) -> None: ...
+    def delete(self, project_id: int, report_id: UUID) -> None:
+        """The PDF, its rendered pages and any archived copy of the project."""
 
     def path_of(self, project_id: int, report_id: UUID) -> Path | None: ...
 
@@ -64,7 +62,7 @@ class ReportStorage(Protocol):
     def purge_previews(self, older_than_minutes: int) -> int: ...
 
     def delete_project(self, project_id: int) -> int:
-        """Deletes ALL the PDFs of the project (current, replaced and waiting)."""
+        """Deletes ALL the PDFs of the project (current and waiting)."""
 
 
 @dataclass(frozen=True)
@@ -97,14 +95,14 @@ class ReportExtractor(Protocol):
     def inspect(self, path: Path) -> Inspection: ...
 
     def register_pending(self, *, external_id: UUID, flight_id: int, project_id: int,
-                         path: Path, filename: str) -> int:
-        """Reserves the row as PENDING (replacing the previous one of the flight)."""
+                         path: Path, filename: str,
+                         replaces: Sequence[int] = ()) -> tuple[int, list[UUID]]:
+        """Reserves the row as PENDING and, at once, removes the failed reports it replaces.
+
+        Returns its id and the external ids of the removed ones. Raises `ReportAlreadyUploaded` if the project already has one."""
 
     def process(self, report_id: int, flight_id: int, project_id: int, path: Path) -> bool:
         """Extracts and persists."""
-
-    def delete_report(self, flight_id: int) -> tuple[UUID, str] | None:
-        """Deletes the report of the flight (cascade: facts, rows, fragments)."""
 
     def status(self, flight_id: int) -> dict[str, Any] | None: ...
 
@@ -116,8 +114,6 @@ class ReportExtractor(Protocol):
     def geojson(self, flight_id: int) -> dict[str, Any]: ...
 
     def facts(self, flight_id: int) -> list[dict[str, Any]]: ...
-
-    def assets(self, flight_id: int) -> dict[str, str]: ...
 
     def bounding_box(self, flight_id: int) -> dict[str, float] | None: ...
 
@@ -131,49 +127,8 @@ class ProjectFlights(Protocol):
                        version: str | None, captured_on: date | None,
                        source_folder: str | None) -> tuple[FlightReference, bool]: ...
 
-    def count(self, project_id: int) -> int: ...
-
-    def single(self, project_id: int) -> FlightReference | None: ...
-
-
-@dataclass(frozen=True)
-class ProjectLayer:
-    slug: str
-    title: str
-    wms_layer: str
-    native_srid: int
-    min_lon: float
-    min_lat: float
-    max_lon: float
-    max_lat: float
-    gsd_cm: Decimal | None
-    flight_id: int | None
-    flight_code: str | None
-    captured_on: date | None
-    product_type: str
-    data_type: str | None
-    bands: int
-
-
-@dataclass(frozen=True)
-class ProjectEnvelope:
-    min_lon: float
-    min_lat: float
-    max_lon: float
-    max_lat: float
-    center_lon: float
-    center_lat: float
-    area_ha: float
-
-
-class ProjectRasters(Protocol):
-    def rasters_of(self, flight_id: int) -> list[PublishedRaster]: ...
-
-    def layers_of_project(self, project_id: int) -> list[ProjectLayer]: ...
-
-    def link(self, slug: str, flight_id: int, project_id: int) -> bool: ...
-
-    def envelope_of_project(self, project_id: int) -> ProjectEnvelope | None: ...
+    def delete(self, project_id: int, flight_id: int) -> bool:
+        """With its report, index and chat (cascade)."""
 
 
 class BackgroundTasks(Protocol):

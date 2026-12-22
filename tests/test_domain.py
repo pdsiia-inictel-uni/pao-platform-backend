@@ -10,12 +10,8 @@ from geoportal.analysis.domain.model.value_objects import BandValue, RgbaColor
 from geoportal.analysis.domain.services import NoDataPixelPolicy, UtmConverter
 from geoportal.projects.domain.model.aggregates import Project
 from geoportal.projects.domain.services import slug_from
-from geoportal.reports.domain.model.value_objects import PublishedRaster, Severity, is_pdf
-from geoportal.reports.domain.services import (
-    chat_unavailable_reason,
-    compare_with_layers,
-    sanitized_filename,
-)
+from geoportal.reports.domain.model.value_objects import is_pdf
+from geoportal.reports.domain.services import chat_unavailable_reason, sanitized_filename
 from geoportal.shared.domain.exceptions import InvalidCoordinate, InvalidDomainValue
 from geoportal.shared.domain.figures import (
     ENGLISH,
@@ -25,22 +21,9 @@ from geoportal.shared.domain.figures import (
     vague_phrases,
 )
 from geoportal.shared.domain.value_objects import Coordinate, Extent, LayerName, LayerSlug
-from geoportal.uploads.domain.exceptions import UploadRejected
-from geoportal.uploads.domain.model.aggregates import new_upload_slug
-from geoportal.uploads.domain.model.value_objects import (
-    CrsStatus,
-    DataType,
-    GeographicBox,
-    GeoTiffMetadata,
-    ProductType,
-    Representation,
-    UploadLimits,
-    WorldFile,
-    band_names,
-    recognize_format,
-    title_from_filename,
-)
-from geoportal.uploads.domain.services import UploadPolicy
+from geoportal.vectors.domain.exceptions import VectorRejected
+from geoportal.vectors.domain.model.value_objects import title_from_filename
+from geoportal.vectors.domain.services import VectorPolicy
 
 
 # --- shared ------------------------------------------------------------------------------
@@ -65,10 +48,6 @@ class TestValueObjects:
         with pytest.raises(InvalidDomainValue):
             LayerName("uploads", "x&REQUEST=GetMap")
         assert LayerName.from_qualified("uploads:layer-1", "other").workspace == "uploads"
-
-    def test_upload_slug_is_unpredictable(self):
-        a, b = new_upload_slug(), new_upload_slug()
-        assert a.value.startswith("upload-") and len(a.value) == 33 and a != b
 
 
 class TestFigures:
@@ -118,88 +97,25 @@ class TestProject:
 
 
 # --- uploads -----------------------------------------------------------------------------
-def _metadata(**changes) -> GeoTiffMetadata:
-    base = dict(crs_status=CrsStatus.DECLARED, epsg_code=32718,
-                wgs84_extent=Extent.in_wgs84(-74.5, -4.62, -74.49, -4.61),
-                width_px=1000, height_px=1000, band_names=band_names(4, False),
-                gsd_cm=Decimal("5.00"), data_type=DataType.BYTE, with_palette=False)
-    base.update(changes)
-    return GeoTiffMetadata(**base)
+class TestAcceptedFiles:
+    @pytest.mark.parametrize("data,code", [
+        (b"PK\x03\x04rest", "kml.is-kmz"),
+        (b"II*\x00rest", "kml.is-geotiff"), (b"MM\x00*rest", "kml.is-geotiff"),
+        (b"II+\x00rest", "kml.is-geotiff"),  # BigTIFF
+        (b"GIF89a", "kml.unknown-format"), (b"<gpx/>", "kml.unknown-format")])
+    def test_only_kml_by_signature_and_not_name(self, data, code):
+        with pytest.raises(VectorRejected) as error:
+            VectorPolicy.require_kml(data)
+        assert error.value.code == code
 
-
-@pytest.fixture
-def policy() -> UploadPolicy:
-    return UploadPolicy(UploadLimits(200 * 1024 * 1024, 800, 3, 4, 50))
-
-
-def _code(callable_, *args) -> str:
-    with pytest.raises(UploadRejected) as error:
-        callable_(*args)
-    return error.value.code
-
-
-class TestUploadPolicy:
-    def test_valid_rgba_without_warnings(self, policy):
-        assert policy.validate(_metadata()) == []
-
-    def test_without_crs_is_rejected(self, policy):
-        assert _code(policy.validate, _metadata(crs_status=CrsStatus.MISSING,
-                                                epsg_code=None)) == "upload.no-crs"
-
-    def test_megapixel_bomb(self, policy):
-        assert _code(policy.validate, _metadata(width_px=100_000, height_px=100_000)) \
-            == "upload.too-many-megapixels"
-
-    def test_single_band_only_as_index(self, policy):
-        m = _metadata(band_names=band_names(1, False), data_type=DataType.FLOAT32)
-        assert _code(policy.validate, m) == "upload.single-band-not-color"
-        assert policy.validate(m, ProductType.VEGETATION_INDEX) == []
-
-    def test_more_than_four_bands(self, policy):
-        assert _code(policy.validate, _metadata(band_names=band_names(5, False))) \
-            == "upload.too-many-bands"
-
-    def test_warnings_without_alpha_16_bits_outside_peru_and_without_gsd(self, policy):
-        warnings = policy.validate(_metadata(
-            band_names=band_names(3, False), data_type=DataType.UINT16,
-            wgs84_extent=Extent.in_wgs84(2, 40, 3, 41), gsd_cm=None))
-        assert [w.code for w in warnings] == [
-            "upload.warning.no-alpha", "upload.warning.more-than-8-bits",
-            "upload.warning.outside-peru", "upload.warning.no-resolution"]
-
-    def test_index_representation(self):
-        assert ProductType.VEGETATION_INDEX.representation(1, DataType.FLOAT32) \
-            is Representation.INDEX_RAMP
-        assert ProductType.VEGETATION_INDEX.representation(1, DataType.BYTE) is Representation.COLOR
-
-    def test_signed_and_unsigned_types_are_different(self):
-        assert DataType.INT16 is not DataType.UINT16 and DataType.parse("INT16").name == "INT16"
-
-    def test_unknown_type(self):
-        assert _code(ProductType.parse, "LIDAR") == "upload.unknown-product-type"
-
-
-class TestFormatsAndKmz:
-    def test_signature_and_not_name(self):
-        assert recognize_format(b"II*\x00").name == "GEOTIFF"
-        assert recognize_format(b"II+\x00").name == "GEOTIFF"  # BigTIFF
-        assert recognize_format(b"PK\x03\x04").name == "KMZ"
-        assert _code(recognize_format, b"GIF8") == "upload.unknown-format"
+    def test_kml_and_pdf_are_recognized(self):
+        VectorPolicy.require_kml(b'<?xml version="1.0"?><kml/>')
         assert is_pdf(b"%PDF-1.7") and not is_pdf(b"PK\x03\x04")
 
-    def test_invalid_lat_lon_box(self):
-        assert _code(GeographicBox, 1, 0, -179, 179) == "kmz.east-not-greater"
-
-    def test_world_file_uses_the_pixel_centre(self):
-        wf = WorldFile.for_overlay(GeographicBox(-4.0, -5.0, -74.0, -75.0), 100, 100)
-        lines = wf.content().splitlines()
-        assert lines[0] == "0.01" and lines[3] == "-0.01"
-        assert lines[4] == "-74.995" and lines[5] == "-4.005"
-
     def test_sanitized_title(self):
-        assert title_from_filename("C:\\fake\\<script>orto.tif") == "script orto"
-        assert title_from_filename(".bashrc") == "Uploaded orthophoto"
-        assert title_from_filename(None) == "Uploaded orthophoto"
+        assert title_from_filename("C:\\fake\\<script>palmas.kml") == "script palmas"
+        assert title_from_filename(".bashrc") == "KML layer"
+        assert title_from_filename(None) == "KML layer"
 
 
 # --- analysis ----------------------------------------------------------------------------
@@ -232,26 +148,6 @@ class TestAnalysis:
 
 # --- reports -----------------------------------------------------------------------------
 class TestReports:
-    REPORT = Extent.in_wgs84(-74.4935, -4.6160, -74.4910, -4.6110)
-
-    def test_consistent(self):
-        f = compare_with_layers(
-            {"kmz": "heatmap.kmz"},
-            [PublishedRaster("upload-x", "heatmap", Extent.in_wgs84(-74.5, -4.62, -74.49, -4.61))],
-            self.REPORT)
-        assert [x.code for x in f] == ["CONSISTENT"]
-
-    def test_out_of_area_is_severe(self):
-        f = compare_with_layers(
-            {"kmz": "heatmap.kmz"},
-            [PublishedRaster("upload-x", "heatmap", Extent.in_wgs84(-70, -10, -69, -9))],
-            self.REPORT)
-        assert f[0].severity is Severity.SEVERE
-
-    def test_without_report_and_without_layer(self):
-        assert compare_with_layers({}, [], None)[0].code == "NO_REPORT"
-        assert compare_with_layers({"kmz": "a.kmz"}, [], None)[0].code == "NO_LAYER"
-
     def test_chat_only_with_extracted_and_indexed_report(self):
         assert chat_unavailable_reason(None, None)
         assert chat_unavailable_reason("READY", "INDEXING")

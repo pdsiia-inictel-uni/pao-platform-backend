@@ -1,4 +1,4 @@
-"""API of the report preview, the combined upload, the project layers and its summary."""
+"""API of the report preview, the combined upload and the project summary."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path as FilePath
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Path, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Path, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from geoportal.container import Services, services
@@ -16,7 +16,6 @@ from geoportal.reports.domain.exceptions import ReportRejected
 from geoportal.reports.infrastructure.rendering.pages import page_png
 from geoportal.shared.interfaces.rest.localization import localized_json
 from geoportal.shared.interfaces.rest.responses import client_ip
-from geoportal.uploads.domain.model.value_objects import ProductType
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/projects/{project_id}", tags=["Reports"])
@@ -63,9 +62,10 @@ def get_preview_page(project_id: ProjectId, _: Editor, token: UUID, number: Page
 
 @router.post("/reports/previews/{token}/confirm", status_code=201, tags=["PDF preview"],
              summary="Confirms the reviewed PDF",
-             description="Registers the flight if it did not exist, archives the previous "
-                         "report and starts the extraction and the semantic indexing. The chat "
-                         "is enabled when they finish.")
+             description="Registers the flight if it did not exist and starts the extraction "
+                         "and the semantic indexing. The chat is enabled when they finish. "
+                         "Each project has a single report: 409 if it already has one, unless "
+                         "it could not be processed; then that one is deleted.")
 def confirm_preview(project_id: ProjectId, _: Editor, token: UUID, s: Services = Depends(services)):
     return localized_json(s.reports.confirm(project_id, token), status_code=201)
 
@@ -77,32 +77,25 @@ def discard_preview(project_id: ProjectId, _: Editor, token: UUID, s: Services =
     return Response(status_code=204)
 
 
-@router.post("/uploads", status_code=201, summary="Uploads the PDF report, the layer, or both",
-             description="Multipart: `report` (PDF, optional), `layer` (GeoTIFF or KMZ, optional) "
-                         "and `type` (ORTHOMOSAIC, VEGETATION_INDEX, HEATMAP, SATELLITE_IMAGE).")
+@router.post("/uploads", status_code=201, summary="Uploads the PDF report, the KML layer, or both",
+             description="Multipart: `report` (PDF, optional), `layer` (KML, optional). "
+                         "409 if the project already has its PDF or its KML: one of each.")
 def upload(project_id: ProjectId, _: Editor, request: Request,
            report: UploadFile | None = File(default=None),
            layer: UploadFile | None = File(default=None),
-           type: str | None = Form(default=None), s: Services = Depends(services)):  # noqa: A002
+           s: Services = Depends(services)):
     with_report, with_layer = has_file(report), has_file(layer)
-    product = ProductType.parse(type)
     result = s.project_uploads.handle(
         project_id,
         (report.file, report.filename) if with_report else None,
-        (layer.file, layer.filename, layer.size or 0) if with_layer else None,
-        product,
+        (layer.file, layer.filename) if with_layer else None,
         client_ip(request.headers, request.client.host if request.client else None))
     log.info("Upload in project %s: report=%s layer=%s flight=%s", project_id, with_report,
              with_layer, result["flightCode"])
     return localized_json(result, status_code=201)
 
 
-@router.get("/layers", summary="Layers of the project, with their type and representation")
-def get_layers(project_id: ProjectId, s: Services = Depends(services)):
-    return localized_json(s.flights.layers(project_id))
-
-
-@router.get("/summary", summary="Location, layers, area and chat state")
+@router.get("/summary", summary="Location, layers and chat state")
 def get_summary(project_id: ProjectId, s: Services = Depends(services)):
     return localized_json(s.project_summary.summary(project_id))
 

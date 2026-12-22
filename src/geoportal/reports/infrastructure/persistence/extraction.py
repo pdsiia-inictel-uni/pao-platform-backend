@@ -5,16 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, errors
 
 from geoportal.reports.application.outbound_services import Inspection
+from geoportal.reports.domain.exceptions import ReportAlreadyUploaded
 from geoportal.reports.domain.services import chat_unavailable_reason
 from geoportal.reports.infrastructure.parser import (
     ErrorCode,
@@ -74,9 +75,9 @@ class PdfReportExtractor:
             ok=True, flight_code=f.flight_code, zone=f.zone, version=f.version,
             capture_date=f.capture_date, source_folder=f.source_folder,
             template_version=report.template_version, generated_at=report.generated_at,
-            page_count=report.page_count, image_count=len(report.image_results),
+            page_count=report.page_count, image_count=len(report.image_results) + report.skipped_images,
             images_ok=statuses.count(ImageStatus.OK),
-            images_failed=statuses.count(ImageStatus.FAILED),
+            images_failed=statuses.count(ImageStatus.FAILED) + report.skipped_images,
             images_pending=statuses.count(ImageStatus.PENDING),
             facts=json.loads(json.dumps(facts_resource(report), default=str)),
             assets={a.asset_type: a.filename for a in report.assets},
@@ -85,20 +86,28 @@ class PdfReportExtractor:
 
     # --- ingestion --------------------------------------------------------------------
     def register_pending(self, *, external_id: UUID, flight_id: int, project_id: int,
-                         path: Path, filename: str) -> int:
+                         path: Path, filename: str,
+                         replaces: Sequence[int] = ()) -> tuple[int, list[UUID]]:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        with self._connection() as conn:
-            conn.execute("DELETE FROM rag.reports WHERE flight_id = %s", (flight_id,))
-            row = conn.execute(
-                """
-                INSERT INTO rag.reports (external_id, flight_id, project_id, file_path, filename,
-                                         content_hash, status, index_status)
-                VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 'PENDING')
-                RETURNING id
-                """,
-                (external_id, flight_id, project_id, self._relative(path), filename,
-                 digest)).fetchone()
-        return row["id"]
+        try:
+            with self._connection() as conn:
+                # One transaction: if the new one is not registered, the failed one stays.
+                removed = conn.execute(
+                    "DELETE FROM rag.reports WHERE flight_id = ANY(%s) AND project_id = %s "
+                    "AND (status = 'FAILED' OR index_status = 'FAILED') RETURNING external_id",
+                    (list(replaces), project_id)).fetchall()
+                row = conn.execute(
+                    """
+                    INSERT INTO rag.reports (external_id, flight_id, project_id, file_path,
+                                             filename, content_hash, status, index_status)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 'PENDING')
+                    RETURNING id
+                    """,
+                    (external_id, flight_id, project_id, self._relative(path), filename,
+                     digest)).fetchone()
+        except errors.UniqueViolation as exc:
+            raise ReportAlreadyUploaded() from exc
+        return row["id"], [r["external_id"] for r in removed]
 
     def process(self, report_id: int, flight_id: int, project_id: int, path: Path) -> bool:
         try:
@@ -193,12 +202,6 @@ class PdfReportExtractor:
                 "INSERT INTO rag.report_assets (report_id, asset_type, filename) VALUES (%s, %s, %s)",
                 [(report_id, a.asset_type, a.filename) for a in report.assets])
 
-    def delete_report(self, flight_id: int) -> tuple[UUID, str] | None:
-        with self._connection() as conn:
-            row = conn.execute("DELETE FROM rag.reports WHERE flight_id = %s "
-                               "RETURNING external_id, file_path", (flight_id,)).fetchone()
-        return (row["external_id"], row["file_path"]) if row else None
-
     # --- queries ------------------------------------------------------------------------
     def status(self, flight_id: int) -> dict[str, Any] | None:
         with self._connection() as conn:
@@ -228,7 +231,8 @@ class PdfReportExtractor:
                 SELECT f.id AS "flightId", f.code AS "flightCode", f.zone,
                        f.version, f.captured_on AS "capturedOn", r.status AS "reportStatus",
                        r.external_id AS "reportId", r.processed_at AS "processedAt",
-                       r.index_status AS "indexStatus", r.page_count AS "pageCount"
+                       r.index_status AS "indexStatus", r.page_count AS "pageCount",
+                       r.template_version AS "templateVersion"
                   FROM flights f
                   LEFT JOIN rag.reports r ON r.flight_id = f.id
                  WHERE f.project_id = %s
@@ -266,14 +270,6 @@ class PdfReportExtractor:
                        raw_source_text AS "rawSourceText"
                   FROM rag.summary_facts WHERE flight_id = %s ORDER BY id
                 """, (flight_id,)).fetchall()
-
-    def assets(self, flight_id: int) -> dict[str, str]:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT a.asset_type, a.filename FROM rag.report_assets a "
-                "JOIN rag.reports r ON r.id = a.report_id WHERE r.flight_id = %s "
-                "ORDER BY a.asset_type", (flight_id,)).fetchall()
-        return {r["asset_type"]: r["filename"] for r in rows}
 
     def bounding_box(self, flight_id: int) -> dict[str, float] | None:
         with self._connection() as conn:

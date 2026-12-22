@@ -6,10 +6,12 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from psycopg import errors
 from psycopg.types.json import Jsonb
 
 from geoportal.shared.domain.value_objects import LayerSlug
 from geoportal.shared.infrastructure.database import Connections
+from geoportal.vectors.domain.exceptions import VectorLayerAlreadyUploaded
 from geoportal.vectors.domain.model.aggregates import VectorLayer
 from geoportal.vectors.domain.model.value_objects import Bounds, VectorFeature
 
@@ -30,6 +32,18 @@ class SqlVectorLayerRepository:
         self._connection = connection
 
     def save(self, layer: VectorLayer, features: Sequence[VectorFeature]) -> VectorLayer:
+        try:
+            self._insert(layer, features)
+        except errors.UniqueViolation as exc:
+            if exc.diag.constraint_name == "uk_vector_layers_project":
+                raise VectorLayerAlreadyUploaded() from exc
+            raise
+        saved = self.find(layer.project_id, layer.slug)
+        if saved is None:
+            raise RuntimeError(f"vector layer {layer.slug.value} could not be read back")
+        return saved
+
+    def _insert(self, layer: VectorLayer, features: Sequence[VectorFeature]) -> None:
         b = layer.bounds
         with self._connection() as conn:
             row = conn.execute(
@@ -54,10 +68,6 @@ class SqlVectorLayerRepository:
                 """,
                 [(row["id"], position, f.name, f.description, Jsonb(dict(f.attributes)),
                   json.dumps(f.geometry)) for position, f in enumerate(features)])
-        saved = self.find(layer.project_id, layer.slug)
-        if saved is None:
-            raise RuntimeError(f"vector layer {layer.slug.value} could not be read back")
-        return saved
 
     def of_project(self, project_id: int) -> list[VectorLayer]:
         with self._connection() as conn:
@@ -83,6 +93,17 @@ class SqlVectorLayerRepository:
                  "properties": {"name": r["name"], "description": r["description"],
                                 "attributes": r["attributes"] or {}}}
                 for r in rows]
+
+    def attribute_counts(self, project_id: int, attribute: str) -> dict[str, int]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT f.attributes ->> %s AS value, count(*) AS n
+                  FROM vector_features f JOIN vector_layers l ON l.id = f.vector_layer_id
+                 WHERE l.project_id = %s AND f.attributes ->> %s IS NOT NULL
+                 GROUP BY 1
+                """, (attribute, project_id, attribute)).fetchall()
+        return {r["value"]: r["n"] for r in rows}
 
     def delete(self, project_id: int, slug: LayerSlug) -> bool:
         with self._connection() as conn:

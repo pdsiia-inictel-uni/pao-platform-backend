@@ -55,5 +55,4 @@ class ProjectWithSummary:
     project: Project
     flights: int
     with_report: int
-    layers: int
     vector_layers: int = 0
