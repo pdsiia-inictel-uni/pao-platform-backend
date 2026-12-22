@@ -47,11 +47,13 @@ from geoportal.knowledge.infrastructure.llm.ollama_adapters import (
 from geoportal.knowledge.infrastructure.persistence.conversations import SqlConversations
 from geoportal.knowledge.infrastructure.persistence.report_source import SqlReportSource
 from geoportal.knowledge.infrastructure.persistence.vector_index import PgVectorIndex
-from geoportal.projects.application.command_services import ProjectCommandService
+from geoportal.projects.application.command_services import (
+    DeleteProjectCommandService,
+    ProjectCommandService,
+)
 from geoportal.projects.application.query_services import ProjectQueryService
 from geoportal.projects.infrastructure.persistence.repositories import SqlProjectRepository
 from geoportal.reports.application.command_services import (
-    DeleteProjectCommandService,
     ProjectUploadCommandService,
     ReportCommandService,
 )
@@ -60,9 +62,9 @@ from geoportal.reports.application.query_services import (
     FlightQueryService,
     ProjectSummaryQueryService,
 )
-from geoportal.reports.infrastructure.persistence.extraction import PdfReportExtractor
 from geoportal.reports.infrastructure.persistence.flights import SqlProjectFlights
-from geoportal.reports.infrastructure.storage.disk_report_storage import DiskReportStorage
+from geoportal.reports.infrastructure.persistence.reports import SqlReportRepository
+from geoportal.reports.infrastructure.telepalma_report import TelepalmaReportReader
 from geoportal.shared.infrastructure.configuration import Settings, settings
 from geoportal.shared.infrastructure.database import connection
 from geoportal.shared.infrastructure.i18n import RequestTranslator
@@ -86,7 +88,7 @@ def now() -> datetime:
 
 
 class ThreadedBackgroundTasks:
-    """Background work (extraction + indexing) outside the request cycle."""
+    """Background work (semantic indexing) outside the request cycle."""
 
     def __init__(self, threads: int = 2) -> None:
         self._executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="background")
@@ -112,7 +114,6 @@ class Services:
     project_uploads: ProjectUploadCommandService
     reports: ReportCommandService
     flights: FlightQueryService
-    flight_context: FlightContext
     project_summary: ProjectSummaryQueryService
     chat: ReportChatService
     vector_layers: VectorLayerQueryService
@@ -121,8 +122,6 @@ class Services:
     user_administration: UserAdministrationService
     administrator: AdministratorBootstrap
     indexer: ReportIndexer
-    extractor: PdfReportExtractor
-    report_storage: DiskReportStorage
     ollama: Ollama
     geoserver_reader: httpx.Client
     tasks: ThreadedBackgroundTasks
@@ -157,19 +156,17 @@ def build(cfg: Settings | None = None) -> Services:
         now)
     vector_layers = VectorLayerQueryService(project_queries, vectors)
     context = FlightContext(project_queries, flights)
-    report_storage = DiskReportStorage(cfg.reports_directory)
-    extractor = PdfReportExtractor(connection, report_storage.relative)
+    report_repository = SqlReportRepository(connection)
 
     # --- semantic search ----------------------------------------------------------------
     index = PgVectorIndex(connection)
     embeddings = OllamaEmbeddings(ollama, cfg.app_rag_dimension)
-    indexer = ReportIndexer(SqlReportSource(connection, report_storage.absolute), embeddings,
-                            index, RequestTranslator(REPORT_LANGUAGE))
+    indexer = ReportIndexer(SqlReportSource(connection), embeddings, index,
+                            RequestTranslator(REPORT_LANGUAGE))
 
-    reports = ReportCommandService(project_queries, report_storage, extractor, flights, tasks,
-                                   indexer, cfg.max_report_size, cfg.app_reports_preview_minutes,
-                                   vector_layers)
-    flight_queries = FlightQueryService(project_queries, context, extractor)
+    reports = ReportCommandService(project_queries, TelepalmaReportReader(), report_repository,
+                                   flights, tasks, indexer, cfg.max_report_size, vector_layers)
+    flight_queries = FlightQueryService(project_queries, context, report_repository)
     chat = ReportChatService(embeddings, index, OllamaAnswerWriter(ollama),
                              SqlConversations(connection), flight_queries.require_chat_available,
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
@@ -179,7 +176,7 @@ def build(cfg: Settings | None = None) -> Services:
     users = SqlUserRepository(connection)
     sessions = SqlSessionRepository(connection)
     hasher, secrets = Argon2PasswordHasher(), TokenSecrets()
-    delete_project = DeleteProjectCommandService(projects, report_storage, t)
+    delete_project = DeleteProjectCommandService(projects, t)
     authentication = AuthenticationService(
         users, sessions, hasher, secrets,
         LoginThrottle(cfg.app_login_max_failures, cfg.app_login_lockout_minutes * 60),
@@ -199,9 +196,8 @@ def build(cfg: Settings | None = None) -> Services:
         project_uploads=ProjectUploadCommandService(project_queries, reports, vector_commands),
         reports=reports,
         flights=flight_queries,
-        flight_context=context,
         project_summary=ProjectSummaryQueryService(project_queries, vector_layers,
-                                                   extractor,
+                                                   report_repository,
                                                    GeoJsonPoliticalDivision(), t),
         chat=chat,
         vector_layers=vector_layers,
@@ -212,8 +208,6 @@ def build(cfg: Settings | None = None) -> Services:
                                                       delete_project.handle),
         administrator=AdministratorBootstrap(users, hasher, projects.adopt_orphans),
         indexer=indexer,
-        extractor=extractor,
-        report_storage=report_storage,
         ollama=ollama,
         geoserver_reader=geoserver_reader,
         tasks=tasks,

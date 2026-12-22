@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 from geoportal.projects.application.query_services import ProjectQueryService
-from geoportal.projects.domain.exceptions import PublisherRequired
+from geoportal.projects.domain.exceptions import ProjectNotFound, PublisherRequired
 from geoportal.projects.domain.model.aggregates import Project, ProjectStatus
 from geoportal.projects.domain.repositories import ProjectRepository
 from geoportal.projects.domain.services import slug_from
+from geoportal.shared.application.i18n import Translator
 from geoportal.shared.domain.exceptions import Forbidden
+
+log = logging.getLogger(__name__)
 
 _MAX_ATTEMPTS = 100
 
@@ -46,3 +52,36 @@ class ProjectCommandService:
     def unpublish(self, project_id: int) -> Project:
         self._queries.require_editable(project_id)
         return self._repository.set_status(project_id, ProjectStatus.DRAFT)
+
+
+class DeleteProjectCommandService:
+    """Deletes a project and EVERYTHING that belongs to it (the database cascades)."""
+
+    def __init__(self, projects: ProjectRepository, t: Translator) -> None:
+        self._projects = projects
+        self._t = t
+
+    def handle(self, project_id: int) -> dict[str, Any]:
+        if self._projects.find_by_id(project_id) is None:
+            raise ProjectNotFound(project_id)
+        contents = self._projects.contents(project_id)
+        if not self._projects.delete(project_id):
+            raise ProjectNotFound(project_id)
+
+        log.info("Project %s deleted: %d layer(s), %d flight(s), %d report(s), %d fragment(s), "
+                 "%d message(s)", project_id, contents["vector_layers"], contents["flights"],
+                 contents["reports"], contents["fragments"], contents["messages"])
+        t = self._t
+        parts = [t(f"project.deleted.{key}", count=contents[name]) for key, name in (
+            ("vector-layers", "vector_layers"), ("reports", "reports"), ("fragments", "fragments"))
+            if contents[name]]
+        return {
+            "deleted": True,
+            "vectorLayers": contents["vector_layers"],
+            "flights": contents["flights"],
+            "reports": contents["reports"],
+            "fragments": contents["fragments"],
+            "chatMessages": contents["messages"],
+            "message": t("project.deleted.with", parts=t.join(parts)) if parts
+            else t("project.deleted"),
+        }

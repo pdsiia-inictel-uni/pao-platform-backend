@@ -1,8 +1,8 @@
-"""Reader of the Telepalma report: the JSON the PDF carries as an embedded file.
+"""Reader of `datos_vuelo.json`, the flight data that Telepalma exports for the geoportal.
 
-The text of the pages is never interpreted. The contract is written by
-`telepalma/modules/export/flight_data.py`: an incompatible change raises its `version`.
-Everything is checked before accepting the PDF; nothing is corrected or filled in.
+The contract is written by `telepalma/modules/export/flight_data.py`: an incompatible change
+raises its `version`. Everything is checked before accepting the file; nothing is corrected
+or filled in.
 """
 
 from __future__ import annotations
@@ -17,15 +17,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from geoportal.reports.domain.exceptions import ReportRejected
+from geoportal.reports.domain.model.flight_report import FlightReport, PhotoResult, ReportFact
 from geoportal.reports.domain.model.value_objects import FLIGHT_CODE_PATTERN, PALM_SPECIES
 
-from .models import ErrorCode, Flight, ImageResult, ImageStatus, ParsedReport, SummaryFact
-
-ATTACHMENT_NAME = "telepalma.json"
 SCHEMA = "telepalma-flight-report"
-VERSION = 1
-TEMPLATE = f"telepalma-{VERSION}"
-MAX_BYTES = 8 * 1024 * 1024
+VERSION = 2
+FORMAT_VERSION = f"telepalma-{VERSION}"
 MAX_PHOTOS = 20_000
 
 _ZONE_VERSION = re.compile(r"^.+-(?P<zone>z\d{1,6})-(?P<version>v\d{1,6})$")
@@ -37,7 +35,7 @@ _Time = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$")]
 
 
 class _Strict(BaseModel):
-    """Exact types (no «"41"» for 41). Unknown keys are ignored: version 1 may grow."""
+    """Exact types (no «"41"» for 41). Unknown keys are ignored: the version may grow."""
 
     model_config = ConfigDict(strict=True, frozen=True, allow_inf_nan=False)
 
@@ -88,14 +86,13 @@ class _Photo(_Strict):
 
 class _Report(_Strict):
     schema_: Literal["telepalma-flight-report"] = Field(alias="schema")
-    version: Literal[1]
+    version: Literal[2]
     generated_at: AwareDatetime
     flight: _Flight
     photos: _Photos
     inventory: _Inventory
     method: _Method
     photo_results: Annotated[list[_Photo], Field(max_length=MAX_PHOTOS)]
-    pages: Annotated[dict[_Text, Annotated[int, Field(ge=1)]], Field(max_length=50)]
 
     @model_validator(mode="after")
     def _figures_agree(self) -> _Report:
@@ -123,46 +120,30 @@ class _Report(_Strict):
 class ReportField:
     key: str
     section: str  # processing | results | parameters
-    page: str     # part of the report where the PDF shows it
     unit: str | None = None
 
 
 FIELDS = (
-    ReportField("total_images", "processing", "flight"),
-    ReportField("processed_images_ok", "processing", "flight"),
-    ReportField("failed_images", "processing", "flight"),
-    ReportField("first_photo_time", "processing", "flight"),
-    ReportField("last_photo_time", "processing", "flight"),
-    ReportField("palms_total", "results", "inventory"),
-    *(ReportField(f"palms_{key}", "results", "inventory") for key in PALM_SPECIES),
-    ReportField("photographed_area_ha", "results", "flight", "ha"),
-    ReportField("palms_per_ha", "results", "inventory", "palmeras/ha"),
-    ReportField("drone", "parameters", "flight"),
-    ReportField("flight_altitude_m", "parameters", "flight", "m"),
-    ReportField("gsd_cm_px", "parameters", "flight", "cm/px"),
-    ReportField("coordinate_system", "parameters", "flight"),
-    ReportField("detection_model", "parameters", "method"),
-    ReportField("min_confidence", "parameters", "method"),
-    ReportField("min_views", "parameters", "method"),
-    ReportField("canopy_height_m", "parameters", "method", "m"),
+    ReportField("total_images", "processing"),
+    ReportField("processed_images_ok", "processing"),
+    ReportField("failed_images", "processing"),
+    ReportField("first_photo_time", "processing"),
+    ReportField("last_photo_time", "processing"),
+    ReportField("palms_total", "results"),
+    *(ReportField(f"palms_{key}", "results") for key in PALM_SPECIES),
+    ReportField("photographed_area_ha", "results", "ha"),
+    ReportField("palms_per_ha", "results", "palmeras/ha"),
+    ReportField("drone", "parameters"),
+    ReportField("flight_altitude_m", "parameters", "m"),
+    ReportField("gsd_cm_px", "parameters", "cm/px"),
+    ReportField("coordinate_system", "parameters"),
+    ReportField("detection_model", "parameters"),
+    ReportField("min_confidence", "parameters"),
+    ReportField("min_views", "parameters"),
+    ReportField("canopy_height_m", "parameters", "m"),
 )
 
 SECTION_OF = {f.key: f.section for f in FIELDS}
-PAGE_OF = {f.key: f.page for f in FIELDS}
-
-
-def is_telepalma(template_version: str | None) -> bool:
-    return bool(template_version) and template_version.startswith("telepalma-")
-
-
-def pages_of(raw_text: str | None) -> dict[str, int]:
-    """Page of each part of an already validated report."""
-    return json.loads(raw_text)["pages"] if raw_text else {}
-
-
-def failed(code: str, reason: str, page_count: int) -> ParsedReport:
-    return ParsedReport(status="FAILED", template_version=None, generated_at=None,
-                        page_count=page_count, error_code=code, error_message=reason)
 
 
 def _reasons(exc: ValidationError) -> str:
@@ -191,51 +172,43 @@ def _values(r: _Report) -> dict[str, Any]:
     }
 
 
-def _facts(r: _Report) -> list[SummaryFact]:
+def _facts(r: _Report) -> tuple[ReportFact, ...]:
+    """Only what Telepalma measured: a missing value is not written as a figure."""
     values = _values(r)
-    facts = []
-    for field in FIELDS:
-        value = values[field.key]
-        if value is None:
-            continue  # Telepalma did not have it: it is not an unreadable figure
-        number = None if isinstance(value, str) else Decimal(str(value))
-        facts.append(SummaryFact(field.key, str(value), number, field.unit, 1.0, str(value)))
-    return facts
+    return tuple(
+        ReportFact(f.key, str(v), None if isinstance(v, str) else Decimal(str(v)), f.unit)
+        for f in FIELDS if (v := values[f.key]) is not None)
 
 
-def read(content: bytes, page_count: int) -> ParsedReport:
-    """Validates the embedded JSON. It does not raise because of the content: it returns the failure."""
-    try:
-        raw_text = content.decode("utf-8")
-        header = json.loads(raw_text)
-    except (ValueError, RecursionError) as exc:
-        return failed(ErrorCode.INVALID_DATA, f"the embedded data is not JSON ({type(exc).__name__})",
-                      page_count)
-    if not isinstance(header, dict) or header.get("schema") != SCHEMA:
-        return failed(ErrorCode.INVALID_DATA, "the embedded data is not a Telepalma report", page_count)
-    if header.get("version") != VERSION:
-        return failed(ErrorCode.UNSUPPORTED_VERSION, str(header.get("version"))[:20], page_count)
-    try:
-        r = _Report.model_validate_json(content)
-    except ValidationError as exc:
-        return failed(ErrorCode.INVALID_DATA, _reasons(exc), page_count)
-    beyond = [k for k, page in r.pages.items() if page > page_count]
-    if beyond:
-        return failed(ErrorCode.INVALID_DATA, f"pages: the PDF has only {page_count}", page_count)
+class TelepalmaReportReader:
+    """Implements `ReportReader`."""
 
-    zone = _ZONE_VERSION.match(r.flight.code)
-    return ParsedReport(
-        status="READY",
-        template_version=TEMPLATE,
-        generated_at=r.generated_at,
-        page_count=page_count,
-        flight=Flight(r.flight.code, zone["zone"] if zone else None,
-                      zone["version"] if zone else None, r.flight.captured_on, r.flight.folder),
-        summary_facts=_facts(r),
-        # Without coverage or area: Telepalma counts palms, it does not measure aguajal.
-        image_results=[ImageResult(p.id, p.file, True, ImageStatus.OK, None, None, p.palms,
-                                   Decimal(str(p.lat)), Decimal(str(p.lon)))
-                       for p in r.photo_results],
-        raw_text=raw_text,
-        skipped_images=r.photos.skipped,
-    )
+    def read(self, content: bytes) -> FlightReport:
+        try:
+            text = content.decode("utf-8-sig")
+            header = json.loads(text)
+        except (ValueError, RecursionError) as exc:
+            raise ReportRejected("report.not-json") from exc
+        if not isinstance(header, dict) or header.get("schema") != SCHEMA:
+            raise ReportRejected("report.unknown-format")
+        if header.get("version") != VERSION:
+            raise ReportRejected("report.unsupported-version", version=str(header.get("version"))[:20])
+        try:
+            r = _Report.model_validate_json(text)
+        except ValidationError as exc:
+            raise ReportRejected("report.invalid-data", detail=_reasons(exc)) from exc
+
+        zone = _ZONE_VERSION.match(r.flight.code)
+        return FlightReport(
+            format_version=FORMAT_VERSION,
+            generated_at=r.generated_at,
+            flight_code=r.flight.code,
+            zone=zone["zone"] if zone else None,
+            version=zone["version"] if zone else None,
+            captured_on=r.flight.captured_on,
+            source_folder=r.flight.folder,
+            photos_skipped=r.photos.skipped,
+            facts=_facts(r),
+            photos=tuple(PhotoResult(p.id, p.file, p.palms, p.lat, p.lon) for p in r.photo_results),
+            source_text=text,
+        )

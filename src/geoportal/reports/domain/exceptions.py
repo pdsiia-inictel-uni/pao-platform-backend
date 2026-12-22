@@ -6,11 +6,11 @@ from geoportal.shared.domain.exceptions import Conflict, InvalidRequest, Resourc
 
 
 class ReportRejected(InvalidRequest):
-    """The PDF is not accepted (not a PDF, empty, too large, unknown template)."""
+    """The file is not a flight report the geoportal can read. The message says why."""
 
 
 class ReportAlreadyUploaded(Conflict):
-    """A project has a single PDF report."""
+    """A project has a single report."""
 
     def __init__(self) -> None:
         super().__init__("report.already-uploaded")
@@ -18,11 +18,6 @@ class ReportAlreadyUploaded(Conflict):
 
 class FlightNotFound(ResourceNotFound):
     ...
-
-
-class PreviewNotFound(ResourceNotFound):
-    def __init__(self) -> None:
-        super().__init__("preview.not-found")
 
 
 class ChatUnavailable(Conflict):

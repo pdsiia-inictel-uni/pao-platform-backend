@@ -1,4 +1,4 @@
-"""Commands of the semantic search: index a report and chat about its PDF."""
+"""Commands of the semantic search: index a report and chat about it."""
 
 from __future__ import annotations
 
@@ -60,34 +60,26 @@ class ReportIndexer:
                 log.exception("Besides, the indexing failure could not be recorded")
 
 
-SYSTEM = """You are the assistant that answers questions about the PDF REPORT of a drone flight over palm forests and aguajales (palm swamps) in the Peruvian Amazon. Species: aguaje (Mauritia flexuosa), huasaí (Euterpe precatoria) and ungurahui (Oenocarpus bataua). You answer ONLY with the information in the report FRAGMENTS you receive. The fragments are written in Spanish and come ordered from the most to the least relevant to the question: the answer is almost always in [F1] or [F2]; ignore the ones unrelated to the question.
+SYSTEM = """You are the assistant that answers questions about the PALM INVENTORY REPORT of a drone flight over palm forests and aguajales (palm swamps) in the Peruvian Amazon. Species: aguaje (Mauritia flexuosa), huasaí (Euterpe precatoria) and ungurahui (Oenocarpus bataua). You answer ONLY with the information in the report FRAGMENTS you receive. The fragments are written in Spanish and come ordered from the most to the least relevant to the question: the answer is almost always in [F1] or [F2]; ignore the ones unrelated to the question.
 
 ABSOLUTE RULES:
 1. If the answer is not in the fragments, answer exactly: «{not_in_report}»
 2. Copy the figures EXACTLY as they appear in the fragments, with their unit. Do not compute, add, average or round.
-3. If a fragment says a value is UNREADABLE (ILEGIBLE), say it came corrupted in the report and could not be read. Never propose a value.
-4. An image that FAILED (FALLO) has no measurements: do not say it has zero.
-5. Do not use «approximately», «around», «about» or other vagueness.
-6. At the end of each statement cite the fragment it comes from, like this: [F2].
-7. The same palm appears in several images: never give the count of one image as the total of the flight.
-8. Answer in {language}, in 1 to 4 sentences, without preambles or farewells."""
+3. Do not use «approximately», «around», «about» or other vagueness.
+4. At the end of each statement cite the fragment it comes from, like this: [F2].
+5. The same palm appears in several images: never give the count of one image as the total of the flight.
+6. Answer in {language}, in 1 to 4 sentences, without preambles or farewells."""
 
 LANGUAGE_NAMES = {"en": "English", "es": "Spanish"}
 
 # «[F2]», «[F1, F3]» or «[F1][F3]»: the F<n> label as a word is enough.
 _REFERENCE = re.compile(r"(?<![A-Za-z0-9])F(\d{1,2})(?!\d)")
 _KIND_LABELS = {FragmentKind.FLIGHT: "Flight data", FragmentKind.SUMMARY: "Summary",
-                FragmentKind.IMAGE: "Table row", FragmentKind.FILES: "Generated files",
-                FragmentKind.PAGE: "Page text"}
+                FragmentKind.IMAGE: "Photo"}
 
 
 def _label(i: int, hit: Hit) -> str:
-    where = []
-    if hit.page:
-        where.append(f"page {hit.page}")
-    if hit.image_index is not None:
-        where.append(f"image {hit.image_index}")
-    suffix = f", {', '.join(where)}" if where else ""
+    suffix = f", image {hit.image_index}" if hit.image_index is not None else ""
     return f"[F{i}] ({_KIND_LABELS.get(hit.kind, hit.kind)}: {hit.title}{suffix})"
 
 
@@ -96,7 +88,6 @@ def sources_resource(hits: list[Hit]) -> list[dict[str, Any]]:
         "ref": f"F{i}",
         "kind": h.kind,
         "title": h.title,
-        "page": h.page,
         "imageIndex": h.image_index,
         "similarity": round(max(0.0, 1.0 - h.distance), 3),
         "excerpt": h.text if len(h.text) <= 400 else h.text[:400].rstrip() + "…",
@@ -110,8 +101,6 @@ def allowed_figures(question: str, language: str, hits: list[Hit]) -> set[Decima
     for h in hits:
         allowed |= numbers_in(h.text, REPORT_LANGUAGE)
         allowed |= numbers_in(h.title, REPORT_LANGUAGE)
-        if h.page:
-            allowed.add(Decimal(h.page))
         if h.image_index is not None:
             allowed.add(Decimal(h.image_index))
     # Ordinals of an enumeration and zero.

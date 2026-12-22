@@ -10,8 +10,11 @@ from geoportal.analysis.domain.model.value_objects import BandValue, RgbaColor
 from geoportal.analysis.domain.services import NoDataPixelPolicy, UtmConverter
 from geoportal.projects.domain.model.aggregates import Project
 from geoportal.projects.domain.services import slug_from
-from geoportal.reports.domain.model.value_objects import is_pdf
-from geoportal.reports.domain.services import chat_unavailable_reason, sanitized_filename
+from geoportal.reports.domain.services import (
+    can_be_replaced,
+    chat_unavailable_reason,
+    sanitized_filename,
+)
 from geoportal.shared.domain.exceptions import InvalidCoordinate, InvalidDomainValue
 from geoportal.shared.domain.figures import (
     ENGLISH,
@@ -47,7 +50,7 @@ class TestValueObjects:
     def test_layer_name_rejects_ogc_injection(self):
         with pytest.raises(InvalidDomainValue):
             LayerName("uploads", "x&REQUEST=GetMap")
-        assert LayerName.from_qualified("uploads:layer-1", "other").workspace == "uploads"
+        assert LayerName("uploads", "layer-1").qualified == "uploads:layer-1"
 
 
 class TestFigures:
@@ -108,9 +111,8 @@ class TestAcceptedFiles:
             VectorPolicy.require_kml(data)
         assert error.value.code == code
 
-    def test_kml_and_pdf_are_recognized(self):
+    def test_kml_is_recognized(self):
         VectorPolicy.require_kml(b'<?xml version="1.0"?><kml/>')
-        assert is_pdf(b"%PDF-1.7") and not is_pdf(b"PK\x03\x04")
 
     def test_sanitized_title(self):
         assert title_from_filename("C:\\fake\\<script>palmas.kml") == "script palmas"
@@ -148,16 +150,19 @@ class TestAnalysis:
 
 # --- reports -----------------------------------------------------------------------------
 class TestReports:
-    def test_chat_only_with_extracted_and_indexed_report(self):
-        assert chat_unavailable_reason(None, None)
-        assert chat_unavailable_reason("READY", "INDEXING")
-        assert chat_unavailable_reason("READY", "FAILED").code == "chat.unavailable.index-failed"
-        assert chat_unavailable_reason("FAILED", None)
-        assert chat_unavailable_reason("READY", "READY") is None
+    def test_chat_only_with_an_indexed_report(self):
+        assert chat_unavailable_reason(None, has_report=False).code == "chat.unavailable.no-report"
+        assert chat_unavailable_reason("INDEXING", has_report=True).code == "chat.unavailable.processing"
+        assert chat_unavailable_reason("FAILED", has_report=True).code == "chat.unavailable.index-failed"
+        assert chat_unavailable_reason("READY", has_report=True) is None
 
     def test_file_name(self):
-        assert sanitized_filename('a<b>"c\\d/e.pdf') == "abcde.pdf"
-        assert sanitized_filename("  ") == "report.pdf"
+        assert sanitized_filename('a<b>"c\\d/e.json') == "abcde.json"
+        assert sanitized_filename("  ") == sanitized_filename(None) == "report.json"
+
+    def test_only_a_failed_report_gives_its_place(self):
+        assert can_be_replaced("FAILED")
+        assert not can_be_replaced("READY") and not can_be_replaced("INDEXING")
 
 
 # --- territory ---------------------------------------------------------------------------

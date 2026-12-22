@@ -1,4 +1,4 @@
-"""Chat about the PDF of a flight, over Server-Sent Events."""
+"""Chat about the report of a flight, over Server-Sent Events."""
 
 from __future__ import annotations
 
@@ -16,15 +16,15 @@ from geoportal.shared.infrastructure.i18n import current_language, translate
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/projects/{project_id}/flights/{flight_id}",
-                   tags=["Chat about the PDF"])
+                   tags=["Chat about the report"])
 
 
 def _event(name: str, data: dict) -> bytes:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n".encode()
 
 
-@router.post("/chat", summary="Asks about the PDF report of the flight (SSE)",
-             description="Only available when the PDF is confirmed, extracted and indexed; "
+@router.post("/chat", summary="Asks about the report of the flight (SSE)",
+             description="Only available when the report is registered and indexed; "
                          "otherwise it answers 409 with the reason. The answer is written in "
                          "the language of `Accept-Language`.")
 def chat(project_id: Annotated[int, Path(ge=1)], flight_id: Annotated[int, Path(ge=1)],

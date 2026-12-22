@@ -111,10 +111,6 @@ class Extent:
     def as_ogc_bbox(self) -> str:
         return f"{self.min_x},{self.min_y},{self.max_x},{self.max_y}"
 
-    @property
-    def width(self) -> float:
-        return self.max_x - self.min_x
-
 
 @dataclass(frozen=True)
 class LayerSlug:
@@ -149,13 +145,6 @@ class LayerName:
     @property
     def qualified(self) -> str:
         return f"{self.workspace}:{self.layer}"
-
-    @staticmethod
-    def from_qualified(value: str, default_workspace: str) -> LayerName:
-        if ":" not in value:
-            return LayerName(default_workspace, value)
-        workspace, layer = value.split(":", 1)
-        return LayerName(workspace, layer)
 
     def __str__(self) -> str:
         return self.qualified

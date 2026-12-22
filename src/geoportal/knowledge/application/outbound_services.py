@@ -30,7 +30,6 @@ class Hit:
     kind: str
     title: str
     text: str
-    page: int | None
     image_index: int | None
     metadata: dict[str, Any] = field(default_factory=dict)
     distance: float = 1.0

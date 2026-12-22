@@ -4,21 +4,30 @@ from pathlib import Path
 
 import pytest
 
-from geoportal.reports.infrastructure.parser import ParsedReport, parse
+from geoportal.knowledge.domain.model.fragments import Fact, ImageRow, ReportToIndex
+from geoportal.knowledge.domain.services import build_fragments
+from geoportal.reports.domain.model.flight_report import FlightReport
+from geoportal.reports.infrastructure.telepalma_report import SECTION_OF, TelepalmaReportReader
+from geoportal.shared.infrastructure.i18n import RequestTranslator
 
 FIXTURES = Path(__file__).parent / "fixtures"
-PARINARI_V4 = FIXTURES / "parinari-z1-v4.pdf"
-#: Real report of Telepalma 0.8 (16 photos, 2 of them damaged) and the KML of the same run.
-TELEPALMA = FIXTURES / "telepalma-prueba-z1-v1.pdf"
-TELEPALMA_KML = FIXTURES / "telepalma-prueba-z1-v1.kml"
+#: Real flight of 18 photos (2 of them damaged): its data and the KML of the same run.
+REPORT = FIXTURES / "telepalma-prueba-z1-v1.json"
+LAYER = FIXTURES / "telepalma-prueba-z1-v1.kml"
 
 
 @pytest.fixture(scope="session")
-def report() -> ParsedReport:
-    """The real fixture, parsed ONCE for the whole session."""
-    return parse(PARINARI_V4)
+def report() -> FlightReport:
+    return TelepalmaReportReader().read(REPORT.read_bytes())
 
 
 @pytest.fixture(scope="session")
-def by_index(report: ParsedReport) -> dict[int, object]:
-    return {i.image_index: i for i in report.image_results}
+def fragments(report):
+    # The report is written in Spanish: so are its fragments.
+    return build_fragments(ReportToIndex(
+        flight_code=report.flight_code, zone=report.zone, version=report.version,
+        captured_on=report.captured_on, source_folder=report.source_folder,
+        generated_at=report.generated_at, file_name="datos_vuelo.json",
+        facts=[Fact(f.key, SECTION_OF[f.key], f.value, f.number, f.unit) for f in report.facts],
+        images=[ImageRow(p.index, p.filename, p.palms, p.lat, p.lon) for p in report.photos],
+    ), RequestTranslator("es"))

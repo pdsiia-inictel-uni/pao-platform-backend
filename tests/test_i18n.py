@@ -51,13 +51,13 @@ def test_numbers_follow_the_language():
 
 
 def test_nested_messages_are_localized_in_the_current_language():
-    message = Message.of("project.deleted.with", parts=Message.of("asset.heatmap_visual"))
+    message = Message.of("project.deleted.with", parts=Message.of("fact.palms_total"))
     token = use_language("es")
     try:
         text = localize({"notes": [message]})["notes"][0]
     finally:
         restore_language(token)
-    assert text == "Proyecto eliminado junto con Heatmap visual."
+    assert text == "Proyecto eliminado junto con Total de palmeras."
 
 
 def test_stored_messages_round_trip():

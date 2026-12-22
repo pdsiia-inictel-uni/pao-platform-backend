@@ -1,73 +1,51 @@
-"""Telepalma report: the data embedded in the PDF, its validation and what the chat indexes."""
+"""Flight report of Telepalma: reading, validation, match with the KML and what the chat indexes."""
 
 from __future__ import annotations
 
-import copy
 import json
 from decimal import Decimal
-from pathlib import Path
 
-import pypdfium2 as pdfium
 import pytest
 
-from geoportal.knowledge.domain.model.fragments import Fact, ImageRow, ReportKind, ReportToIndex
-from geoportal.knowledge.domain.services import build_fragments
+from geoportal.reports.domain.exceptions import ReportRejected
 from geoportal.reports.domain.model.value_objects import PALM_SPECIES
 from geoportal.reports.domain.services import palm_mismatch
-from geoportal.reports.infrastructure.parser import ErrorCode, parse, telepalma
-from geoportal.shared.infrastructure.i18n import RequestTranslator, _catalog
+from geoportal.reports.infrastructure.telepalma_report import FIELDS, TelepalmaReportReader
+from geoportal.shared.infrastructure.i18n import _catalog
 
-from .conftest import TELEPALMA
-
-PALMS = {"palms_total": 90, "palms_huasai": 41, "palms_ungurahui": 38, "palms_aguaje": 11}
-
-
-def _pdf(tmp_path: Path, content: bytes, name: str = telepalma.ATTACHMENT_NAME, pages: int = 6) -> Path:
-    document = pdfium.PdfDocument.new()
-    for _ in range(pages):
-        document.new_page(200, 200)
-    document.new_attachment(name).set_data(content)
-    path = tmp_path / "report.pdf"
-    document.save(str(path))
-    document.close()
-    return path
-
-
-@pytest.fixture(scope="module")
-def real():
-    return parse(TELEPALMA)
+from .conftest import REPORT
 
 
 @pytest.fixture
-def data(real) -> dict:
-    return copy.deepcopy(json.loads(real.raw_text))
+def data() -> dict:
+    return json.loads(REPORT.read_bytes())
 
 
-def _parse(tmp_path, data):
-    return parse(_pdf(tmp_path, json.dumps(data).encode()))
+def _read(data):
+    return TelepalmaReportReader().read(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+
+def _rejection(data) -> ReportRejected:
+    with pytest.raises(ReportRejected) as error:
+        _read(data)
+    return error.value
 
 
 # --- the real report -----------------------------------------------------------------------
-def test_the_real_report_is_read_exactly(real):
-    assert real.status == "READY", real.error_message
-    assert real.template_version == "telepalma-1" and real.page_count == 6
-    f = real.flight
-    assert (f.flight_code, f.zone, f.version) == ("prueba-z1-v1", "z1", "v1")
-    assert str(f.capture_date) == "2025-12-11"
-    assert {k: int(real.fact(k).numeric_value) for k in PALMS} == PALMS
-    assert real.fact("flight_altitude_m").numeric_value == Decimal("70.0")
-    assert len(real.image_results) == 16 and real.skipped_images == 2
-    assert all(i.coverage_pct is None and i.area_m2 is None for i in real.image_results)
-    assert not real.warnings
+def test_the_real_report_is_read_exactly(report):
+    assert report.format_version == "telepalma-2"
+    assert (report.flight_code, report.zone, report.version) == ("prueba-z1-v1", "z1", "v1")
+    assert str(report.captured_on) == "2025-12-11"
+    assert report.palms == {"huasai": 41, "ungurahui": 38, "aguaje": 11}
+    facts = {f.key: f for f in report.facts}
+    assert facts["palms_total"].number == 90
+    assert facts["flight_altitude_m"].number == Decimal("70.0")
+    assert len(report.photos) == 16 and report.photos_total == 18
 
 
-def test_the_published_data_has_no_local_paths(real):
-    assert "Users" not in real.raw_text and ":\\" not in real.raw_text and ":/" not in real.raw_text
-
-
-def test_the_aguajal_report_is_still_read_as_before(report):
-    assert report.status == "READY" and report.template_version.startswith("tpl-")
-    assert not telepalma.is_telepalma(report.template_version)
+def test_the_published_data_has_no_local_paths(report):
+    text = report.source_text
+    assert "Users" not in text and ":\\" not in text and ":/" not in text
 
 
 # --- what is not accepted --------------------------------------------------------------------
@@ -98,59 +76,47 @@ def _set(path: str, value):
     _set("flight.folder", "x" * 256),
     _set("flight.captured_on", "2025-13-40"),
     _set("flight.crs", "<script>"),
+    _set("flight.area_ha", float("nan")),
     _set("generated_at", "2025-12-11T10:00:00"),
-    _set("pages.map", 7),
-    _set("pages.map", 0),
     lambda d: d.pop("inventory"),
     lambda d: d["photo_results"].pop(),
 ])
-def test_incomplete_or_contradictory_data_registers_nothing(tmp_path, data, change):
+def test_incomplete_or_contradictory_data_is_rejected(data, change):
     change(data)
-    r = _parse(tmp_path, data)
-    assert r.status == "FAILED" and r.error_code == ErrorCode.INVALID_DATA and r.error_message
-    assert r.flight is None and r.summary_facts == [] and r.image_results == []
+    error = _rejection(data)
+    assert error.code == "report.invalid-data" and error.params["detail"]
 
 
-@pytest.mark.parametrize("content", [
-    b"", b"{", b"[]", b"null", b"\xff\xfe", b'{"schema": "other"}', b"[" * 100_000,
-], ids=["empty", "cut", "list", "null", "not-utf8", "other-schema", "nested"])
-def test_an_attachment_that_is_not_the_contract(tmp_path, content):
-    r = parse(_pdf(tmp_path, content))
-    assert r.status == "FAILED" and r.error_code == ErrorCode.INVALID_DATA
+@pytest.mark.parametrize("content,code", [
+    (b"{", "report.not-json"), (b"\xff\xfe", "report.not-json"), (b"<kml/>", "report.not-json"),
+    (b"[" * 100_000, "report.not-json"),
+    (b"[]", "report.unknown-format"), (b"null", "report.unknown-format"),
+    (b'{"schema": "other"}', "report.unknown-format"),
+], ids=["cut", "not-utf8", "kml", "nested", "list", "null", "other-schema"])
+def test_other_files_say_what_to_upload(content, code):
+    assert _rejection(content).code == code
 
 
-def test_not_a_number_is_rejected(tmp_path, data):
-    data["flight"]["area_ha"] = float("nan")
-    assert _parse(tmp_path, data).error_code == ErrorCode.INVALID_DATA
+@pytest.mark.parametrize("version", [1, 3, "2", None])
+def test_another_version_is_explained(data, version):
+    data["version"] = version
+    error = _rejection(data)
+    assert error.code == "report.unsupported-version" and error.params["version"] == str(version)
 
 
-def test_a_newer_version_is_explained(tmp_path, data):
-    data["version"] = 2
-    r = _parse(tmp_path, data)
-    assert r.error_code == ErrorCode.UNSUPPORTED_VERSION and r.error_message == "2"
-
-
-def test_an_oversized_attachment_is_not_read(tmp_path, monkeypatch, data):
-    monkeypatch.setattr(telepalma, "MAX_BYTES", 100)
-    r = _parse(tmp_path, data)
-    assert r.error_code == ErrorCode.INVALID_DATA and "too large" in r.error_message
-
-
-def test_a_pdf_with_another_attachment_is_not_a_telepalma_report(tmp_path):
-    r = parse(_pdf(tmp_path, b"{}", name="notes.json"))
-    assert r.error_code == ErrorCode.UNKNOWN_TEMPLATE
-
-
-def test_unknown_keys_are_ignored_and_missing_measures_are_not_invented(tmp_path, data):
+def test_unknown_keys_are_ignored_and_missing_measures_are_not_invented(data):
     data["new_key"] = 1
     data["flight"]["area_ha"] = None
-    r = _parse(tmp_path, data)
-    assert r.status == "READY"
-    assert r.fact("photographed_area_ha") is None and r.fact("palms_per_ha") is None
+    keys = {f.key for f in _read(data).facts}
+    assert "palms_total" in keys and not {"photographed_area_ha", "palms_per_ha"} & keys
 
 
-# --- PDF against KML -------------------------------------------------------------------------
-REPORT = {"huasai": 41, "ungurahui": 38, "aguaje": 11}
+def test_a_byte_order_mark_does_not_matter(report):
+    assert _read(b"\xef\xbb\xbf" + REPORT.read_bytes()) == report
+
+
+# --- report against KML -------------------------------------------------------------------------
+COUNTED = {"huasai": 41, "ungurahui": 38, "aguaje": 11}
 
 
 @pytest.mark.parametrize("layer", [
@@ -159,61 +125,49 @@ REPORT = {"huasai": 41, "ungurahui": 38, "aguaje": 11}
     {},  # a KML that is not of Telepalma
 ])
 def test_matching_files_raise_no_warning(layer):
-    assert palm_mismatch(REPORT, layer) is None
+    assert palm_mismatch(COUNTED, layer) is None
 
 
 def test_a_species_without_palms_is_not_in_the_kml():
-    assert palm_mismatch({**REPORT, "aguaje": 0}, {"Huasaí": 41, "Ungurahui": 38}) is None
+    assert palm_mismatch({**COUNTED, "aguaje": 0}, {"Huasaí": 41, "Ungurahui": 38}) is None
 
 
 def test_a_kml_of_another_flight_is_warned():
-    m = palm_mismatch(REPORT, {"Huasaí": 40, "Aguaje": 11})
+    m = palm_mismatch(COUNTED, {"Huasaí": 40, "Aguaje": 11})
     assert m.code == "report.warning.palms-mismatch"
     assert m.params["report"] == "Huasaí: 41, Ungurahui: 38, Aguaje: 11"
     assert m.params["layer"] == "Huasaí: 40, Ungurahui: 0, Aguaje: 11"
 
 
 # --- what the chat finds ---------------------------------------------------------------------
-@pytest.fixture(scope="module")
-def fragments(real):
-    f, pages = real.flight, telepalma.pages_of(real.raw_text)
-    return build_fragments(ReportToIndex(
-        flight_code=f.flight_code, zone=f.zone, version=f.version, captured_on=f.capture_date,
-        source_folder=f.source_folder, generated_at=real.generated_at, file_name="informe_vuelo.pdf",
-        pages=[""] * real.page_count, kind=ReportKind.TELEPALMA, page_of=pages,
-        facts=[Fact(s.fact_key, telepalma.SECTION_OF[s.fact_key], s.fact_value, s.numeric_value, s.unit,
-                    True, s.raw_source_text, pages.get(telepalma.PAGE_OF[s.fact_key]))
-               for s in real.summary_facts],
-        images=[ImageRow(i.image_index, i.filename, True, i.status, None, None, i.tree_count,
-                         float(i.lat), float(i.lon)) for i in real.image_results],
-    ), RequestTranslator("es"))
-
-
-def test_the_inventory_is_one_fragment_with_its_page(fragments):
+def test_the_inventory_is_one_fragment(fragments):
     inventory = next(f for f in fragments if f.title == "Inventario de palmeras por especie")
     assert "Huasaí (Euterpe precatoria): 41 palmeras; Ungurahui (Oenocarpus bataua): 38 palmeras; " \
            "Aguaje (Mauritia flexuosa): 11 palmeras. Total del vuelo: 90 palmeras" in inventory.text
-    assert inventory.page == 1
 
 
-def test_each_heat_map_cites_its_page(fragments):
-    pages = [f.page for f in fragments if f.title.startswith("Mapa de calor")]
-    assert len(pages) == len(PALM_SPECIES) and all(p and p > 1 for p in pages)
-
-
-def test_the_counts_per_photo_are_never_added_up(fragments, real):
-    added = str(sum(i.tree_count for i in real.image_results))
+def test_the_counts_per_photo_are_never_added_up(fragments, report):
+    added = str(sum(p.palms for p in report.photos))
     assert int(added) > 90
     assert not any(added in f.text for f in fragments if f.kind != "IMAGE")
-    assert not any("aguajal" in f.text.lower() for f in fragments)
 
 
-def test_the_pages_are_not_indexed(fragments):
-    assert {f.kind for f in fragments} == {"FLIGHT", "SUMMARY", "IMAGE"}
+def test_one_fragment_per_photo_with_its_point(fragments, report):
+    photos = [f for f in fragments if f.kind == "IMAGE"]
+    assert [f.image_index for f in photos] == [p.index for p in report.photos]
+    assert photos[0].metadata == {"lat": report.photos[0].lat, "lon": report.photos[0].lon}
+
+
+def test_sections_figures_and_positions(fragments):
+    titles = {f.title for f in fragments if f.kind == "SUMMARY"}
+    assert {"Resumen del procesamiento", "Resultados globales", "Parámetros usados",
+            "Total de palmeras"} <= titles
+    assert [f.position for f in fragments] == list(range(len(fragments)))
+    assert all(f.text.strip() for f in fragments)
 
 
 def test_every_figure_has_its_label_in_both_languages():
     for language in ("en", "es"):
         catalog = _catalog(language)
-        assert all(f"fact.{f.key}" in catalog for f in telepalma.FIELDS)
+        assert all(f"fact.{f.key}" in catalog for f in FIELDS)
         assert all(f"species.{key}" in catalog for key in PALM_SPECIES)

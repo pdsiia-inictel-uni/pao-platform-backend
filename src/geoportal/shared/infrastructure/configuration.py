@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from pathlib import Path
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -36,10 +35,8 @@ class Settings(BaseSettings):
     app_vector_max_features: int = Field(default=20_000, ge=1)
     app_vector_max_vertices: int = Field(default=1_000_000, ge=1)
 
-    # Reports
-    app_reports_directory: Path
-    app_reports_max_size_mb: int = Field(default=25, ge=1)
-    app_reports_preview_minutes: int = Field(default=60, ge=1)
+    # Flight reports (Telepalma JSON)
+    app_reports_max_size_mb: int = Field(default=5, ge=1)
 
     # ---- Ollama -------------------------------------------------------------
     app_ollama_url: str = "http://localhost:11434"
@@ -108,10 +105,6 @@ class Settings(BaseSettings):
     def served_over_https(self) -> bool:
         """True in production: the public origin of the geoportal is HTTPS."""
         return any(o.startswith("https://") for o in self.cors_origins)
-
-    @property
-    def reports_directory(self) -> Path:
-        return self.app_reports_directory.expanduser().resolve()
 
     @property
     def max_vector_size(self) -> int:

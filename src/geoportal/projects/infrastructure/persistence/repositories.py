@@ -37,7 +37,7 @@ class SqlProjectRepository:
             rows = conn.execute(_SELECT + """,
                        (SELECT count(*) FROM flights f WHERE f.project_id = p.id) AS flights,
                        (SELECT count(*) FROM rag.reports r
-                         WHERE r.project_id = p.id AND r.status = 'READY') AS with_report,
+                         WHERE r.project_id = p.id) AS with_report,
                        (SELECT count(*) FROM vector_layers v
                          WHERE v.project_id = p.id) AS vector_layers
             """ + _FROM + f" WHERE {visible} ORDER BY p.created_at DESC", params).fetchall()

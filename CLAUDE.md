@@ -8,8 +8,8 @@ API REST del geoportal. Publica los resultados de los vuelos de dron sobre los
 aguajales y los pone a disposición del público:
 
 - capas vectoriales KML guardadas en PostGIS, como el inventario de palmeras de Telepalma;
-- reporte PDF de cada vuelo, con vista previa antes de registrarlo;
-- chat sobre el PDF con búsqueda semántica (RAG) y respuestas verificadas;
+- reporte de cada vuelo (`datos_vuelo.json` de Telepalma), con vista previa antes de registrarlo;
+- chat sobre el reporte con búsqueda semántica (RAG) y respuestas verificadas;
 - cuentas de administrador y publicadores.
 
 La lectura es pública; publicar requiere cuenta.
@@ -20,8 +20,7 @@ La lectura es pública; publicar requiere cuenta.
 |---|---|
 | Lenguaje y API | Python 3.11, FastAPI, Uvicorn, Pydantic Settings |
 | Base de datos | PostgreSQL 16 + PostGIS 3 + pgvector, psycopg 3, Alembic |
-| Geoespacial | GeoServer (WMS, solo lectura), shapely, Pillow |
-| PDF | pdfplumber, pypdfium2 |
+| Geoespacial | GeoServer (WMS, solo lectura), shapely |
 | Lenguaje natural | Ollama: `gemma4:e2b` (respuestas) y `embeddinggemma` (vectores) |
 | Seguridad | argon2-cffi, defusedxml |
 | Calidad | pytest, import-linter |
@@ -39,10 +38,10 @@ domain → application → infrastructure → interfaces
 |---|---|
 | `shared` | Value objects, excepciones, mensajes i18n, configuración, base de datos, Ollama, middlewares, manejo de errores |
 | `identity` | Usuarios, sesiones, contraseñas, freno de intentos de ingreso |
-| `projects` | Proyectos: crear, editar, publicar, eliminar, visibilidad por usuario |
+| `projects` | Proyectos: crear, editar, publicar, eliminar con todo su contenido, visibilidad por usuario |
 | `catalog` | Capas raster curadas del catálogo institucional |
 | `vectors` | Lectura segura de KML, almacenamiento en PostGIS, GeoJSON |
-| `reports` | Vista previa, confirmación y extracción del PDF, vuelos, resumen del proyecto |
+| `reports` | Lectura y validación del reporte de Telepalma, vuelos, resumen del proyecto |
 | `knowledge` | Fragmentos, embeddings, recuperación y chat por SSE |
 | `analysis` | Consulta de píxel (GetFeatureInfo) y coordenadas UTM |
 | `geoservices` | Cliente de lectura de GeoServer y su estado |
@@ -87,57 +86,58 @@ Un cambio que rompe un contrato no se acepta.
 
 ## 5. Datos y almacenamiento
 
-El backend no guarda archivos propios dentro del proyecto.
+El backend no guarda archivos: los que recibe se leen en memoria y se descartan. Todo queda
+en la base de datos, que es lo único que hay que respaldar.
 
 | Dato | Dónde |
 |---|---|
-| PDF del reporte | Carpeta `APP_REPORTS_DIRECTORY`, como `{proyecto}/{uuid}.pdf`. Uno que no se pudo procesar se borra al confirmar su reemplazo; las vistas previas sin confirmar esperan en `_previews/` y vencen solas. La base guarda la ruta **relativa**, así la carpeta se puede mover |
-| Capas KML | Solo en PostGIS (`vector_layers`, `vector_features`) |
-| Datos extraídos, vectores y chat | Base de datos (esquemas `public` y `rag`) |
+| Capas KML | `vector_layers`, `vector_features` |
+| Reporte del vuelo | `rag.reports` (`raw_text` guarda el JSON recibido), `rag.summary_facts`, `rag.image_results` |
+| Índice semántico y chat | `rag.fragments`, `rag.chat_sessions`, `rag.chat_messages` |
 
 Migraciones en `migrations/versions/`: `0001_initial_schema`, `0002_vector_layers`,
-`0003_users`, `0004_one_kml_one_report`, `0005_drop_raster_uploads`. Eliminar un proyecto borra todo lo suyo: capa KML, filas,
-fragmentos, chat y PDF.
+`0003_users`, `0004_one_kml_one_report`, `0005_drop_raster_uploads`,
+`0006_reports_from_json`. Eliminar un proyecto borra todo lo suyo: capa KML, vuelos,
+reporte, fragmentos y chat.
+
+Los reportes registrados con versiones anteriores (`template_version` distinto de
+`telepalma-2`) conservan sus cifras, su índice y su chat. Las columnas `coverage_pct`,
+`area_m2`, `is_selected`, `confidence` y `raw_source_text` solo tienen datos de ellos; la
+aplicación no las lee.
 
 ## 6. Flujos principales
 
-Cada proyecto admite **una sola capa KML y un solo reporte PDF**; un segundo archivo
-responde 409, y dos índices únicos lo garantizan en la base. Única excepción: un PDF que
-no se pudo procesar o indexar cede su lugar a otro. Para
-corregir un archivo equivocado se elimina y se sube el correcto. GeoTIFF y KMZ no se
-aceptan.
+Solo se suben dos archivos de Telepalma: `palmeras.kml` (mapa) y `datos_vuelo.json` (chat).
+Cada proyecto admite **una sola capa KML y un solo reporte**; un segundo archivo responde
+409, y dos índices únicos lo garantizan en la base. Única excepción: un reporte que no se
+pudo procesar o indexar cede su lugar a otro. Para corregir un archivo equivocado se
+elimina y se sube el correcto. Ningún otro formato se acepta.
 
-### Reporte PDF
+### Reporte del vuelo (JSON)
 
 ```
-Elegir PDF ──► POST /reports/previews            (no registra nada)
-                 │  el servidor lee el PDF: vuelo, cifras, avisos, páginas
-                 ▼
-Vista previa ──► GET .../previews/{token}/pages/{n}
-                 │
-        ┌────────┴────────┐
-   Descartar          Confirmar ──► POST .../previews/{token}/confirm
-                          │  crea el vuelo si hace falta; 409 si ya hay un reporte válido
-                          ▼
-              extracción determinista ──► indexación semántica
-                          ▼
-              chat disponible ──► POST /flights/{f}/chat (SSE)
+Elegir datos_vuelo.json ──► POST /reports/previews   (valida y devuelve cifras; no guarda nada)
+                                │
+                       ┌────────┴────────┐
+                  Descartar          Confirmar ──► POST /uploads  (el mismo archivo)
+                (sin petición)           │  una transacción: vuelo, cifras y fotos
+                                         ▼
+                             indexación semántica, en segundo plano
+                                         ▼
+                             chat disponible ──► POST /flights/{f}/chat (SSE)
 ```
 
-Se aceptan dos tipos de PDF; cualquier otro se rechaza en la vista previa:
+El contrato (`schema: telepalma-flight-report`, `version: 2`) lo escribe
+`telepalma/modules/export/flight_data.py` y lo lee `reports/infrastructure/telepalma_report.py`.
+Un cambio incompatible sube la versión en los dos lados. Se valida completo (tipos, rangos,
+versión, sumas por especie, número de fotos): si algo falla no se registra nada, tampoco el
+KML enviado a la vez, y el mensaje dice qué.
 
-| Reporte | Cómo se lee | `template_version` |
-|---|---|---|
-| Telepalma 0.8 o posterior (`informe_vuelo.pdf`) | El JSON adjunto `telepalma.json` (`parser/telepalma.py`); el texto de las páginas no se interpreta ni se indexa | `telepalma-1` |
-| «Reporte de resultados — Aguajales» | El texto de las páginas, con la plantilla fija (`parser/template.py`) | `tpl-…` |
-
-El JSON de Telepalma se valida completo (tipos, rangos, versión, sumas por especie, número
-de fotos, páginas citadas): si algo falla no se registra nada y el mensaje dice qué. Si el
-proyecto tiene también el `palmeras.kml`, se comparan las palmeras por especie y se avisa
+Si el proyecto tiene el reporte y el KML, se comparan las palmeras por especie y se avisa
 cuando no coinciden, porque pueden ser de vuelos distintos. Las palmeras por foto nunca se
 suman: las fotos se solapan.
 
-El chat responde 409 hasta que el PDF esté extraído e indexado.
+El chat responde 409 hasta que el reporte esté indexado.
 
 ### Capas vectoriales (KML)
 
@@ -158,8 +158,8 @@ por sus atributos.
 
 ### Chat sobre el reporte (RAG)
 
-- **Fragmentos:** los estructurados que salen del parser (ficha del vuelo, cada cifra con
-  su unidad, una fila por imagen) y, solo en el reporte de aguajales, el texto de cada página.
+- **Fragmentos:** salen de las cifras registradas: ficha del vuelo, inventario por especie,
+  fotos con más palmeras, cada cifra con su unidad y una fila por foto.
 - **Recuperación:** pgvector con índice HNSW y distancia coseno, siempre filtrado por
   vuelo. Si nada supera `APP_RAG_MAX_DISTANCE`, responde que el dato no está en el
   reporte, sin llamar al modelo.
@@ -175,7 +175,7 @@ Tras cambiar los fragmentos o el modelo de embeddings:
 | Rol | Puede |
 |---|---|
 | Visitante | Ver los proyectos publicados: mapa, capas, palmeras, reporte y chat |
-| Publicador | Crear proyectos y subir KML y PDF a los suyos; editarlos, publicarlos y eliminarlos |
+| Publicador | Crear proyectos y subir KML y reporte a los suyos; editarlos, publicarlos y eliminarlos |
 | Administrador (uno solo) | Todo, en todos los proyectos; crear publicadores, restablecer sus contraseñas, eliminarlos |
 
 - Los proyectos nacen como borrador (`DRAFT`), visibles solo para su dueño y el
@@ -206,19 +206,15 @@ Tras cambiar los fragmentos o el modelo de embeddings:
 | GET · POST | `/projects` | Listar · crear (como borrador) |
 | PUT · DELETE | `/projects/{p}` | Editar · eliminar con todo su contenido |
 | PUT · DELETE | `/projects/{p}/publication` | Publicar · volver a borrador |
-| POST | `/projects/{p}/reports/previews` | Vista previa del PDF |
-| GET · DELETE | `/projects/{p}/reports/previews/{token}` | Consultar · descartar |
-| GET | `/projects/{p}/reports/previews/{token}/pages/{n}` | Página como PNG |
-| POST | `/projects/{p}/reports/previews/{token}/confirm` | Confirmar el PDF |
-| POST | `/projects/{p}/uploads` | Subir la capa KML y/o el PDF |
+| POST | `/projects/{p}/reports/previews` | Leer y validar un reporte sin registrarlo |
+| POST | `/projects/{p}/uploads` | Subir la capa KML y/o el reporte |
 | GET | `/projects/{p}/summary` | Ficha del proyecto |
 | GET | `/projects/{p}/vector-layers` | Capas KML del proyecto |
 | GET | `/projects/{p}/vector-layers/{slug}/features.geojson` | Elementos del KML |
 | DELETE | `/projects/{p}/vector-layers/{slug}` | Eliminar una capa KML |
 | GET | `/projects/{p}/flights` | Vuelos y estado de su reporte |
 | GET | `/projects/{p}/flights/{f}/report/status` | Estado del reporte y del índice |
-| DELETE | `/projects/{p}/flights/{f}/report` | Eliminar el PDF con su vuelo, resultados y chat |
-| GET | `/projects/{p}/flights/{f}/report/pages/{n}` | Página del PDF confirmado |
+| DELETE | `/projects/{p}/flights/{f}/report` | Eliminar el reporte con su vuelo, resultados y chat |
 | GET | `/projects/{p}/flights/{f}/image-results.geojson` | Resultados por imagen |
 | POST | `/projects/{p}/flights/{f}/chat` | Chat por SSE |
 
@@ -240,7 +236,6 @@ Hay dos plantillas completas:
 |---|---|---|
 | `DATABASE_URL` | `localhost:5435` | host `db` de la red interna |
 | `APP_GEOSERVER_URL` / `APP_OLLAMA_URL` | `localhost` | `geoserver` / `ollama` |
-| `APP_REPORTS_DIRECTORY` | carpeta local (fuera de Descargas) | volumen persistente con respaldo |
 | `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:4200` | URL pública `https://` |
 | `APP_SESSION_COOKIE_SECURE` | `false` | `true` (obligatorio) |
 | `APP_DOCS_ENABLED` | `true` | `false` |
@@ -272,7 +267,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 
 1. Copiar `.env.production` a `.env` en el servidor y reemplazar cada
    `CHANGE_ME` con contraseñas largas y aleatorias. Nunca subirlo al repositorio.
-2. Montar `APP_REPORTS_DIRECTORY` en un volumen persistente con respaldo.
+2. Programar el respaldo de la base de datos: ahí está todo.
 3. Ejecutar las migraciones y levantar Uvicorn detrás del Nginx del frontend. Solo
    Nginx se expone; backend, GeoServer, base de datos y Ollama quedan en la red interna.
 4. Ingresar como administrador, cambiar la contraseña y quitar `APP_ADMIN_EMAIL` y
@@ -284,7 +279,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 ## 12. Seguridad
 
 - Cabeceras de seguridad en cada respuesta, CORS con lista explícita (sin comodines).
-- Cuotas por IP: general, de subidas y de espacios de procesamiento simultáneos.
+- Cuotas por IP: general, de subidas (la vista previa no la gasta) y de espacios de procesamiento simultáneos.
 - Límite de tamaño de cuerpo con respuesta 413 legible.
 - Archivos reconocidos por sus bytes, no por su nombre.
 - KML leído como flujo,
@@ -296,18 +291,18 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 ## 13. Pruebas y calidad
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest     # 207 pruebas
+.\.venv\Scripts\python.exe -m pytest     # pruebas
 .\.venv\Scripts\lint-imports             # contratos de arquitectura
 ```
 
 | Archivo | Cubre |
 |---|---|
-| `test_numbers`, `test_parser_fixture`, `test_template`, `test_rows`, `test_consistency`, `test_generalization` | El parser del PDF, con el reporte real (`tests/fixtures`) y PDF sintéticos |
+| `test_limits.py` | Cuota de subidas y tamaño máximo por ruta |
 | `test_domain.py` | Value objects, cifras, política de subida, UTM, contraseñas temporales |
 | `test_i18n.py` | Negociación de idioma y paridad de los catálogos de mensajes |
-| `test_telepalma.py` | Informe de Telepalma: lectura del adjunto, validaciones, cruce con el KML y fragmentos |
+| `test_telepalma.py` | Reporte de Telepalma (vuelo real en `tests/fixtures`): validaciones, cruce con el KML y fragmentos |
 | `test_kml.py` | Lectura de KML, geometrías, XXE, límites |
-| `test_knowledge.py` | Fragmentación y chat con modelos simulados |
+| `test_knowledge.py` | Chat con modelos simulados |
 | `test_api.py` | Extremo a extremo sobre la base aislada `pao_test` (se omite si no hay PostgreSQL) |
 
 ## 14. Antes de entregar un cambio

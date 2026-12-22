@@ -8,11 +8,11 @@ from typing import Any
 from geoportal.projects.application.query_services import ProjectQueryService
 from geoportal.reports.application.outbound_services import (
     ProjectFlights,
-    ReportExtractor,
+    ReportRepository,
 )
 from geoportal.reports.domain.exceptions import ChatUnavailable, FlightNotFound
 from geoportal.reports.domain.model.value_objects import FlightReference
-from geoportal.reports.domain.services import chat_unavailable_reason
+from geoportal.reports.domain.services import can_be_replaced, chat_unavailable_reason
 from geoportal.shared.application.i18n import Translator
 from geoportal.shared.domain.messages import Message
 from geoportal.shared.domain.value_objects import Extent
@@ -21,21 +21,6 @@ from geoportal.territory.domain.repositories import PoliticalDivision
 from geoportal.vectors.application.query_services import VectorLayerQueryService
 
 log = logging.getLogger(__name__)
-
-
-def facts_with_labels(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Adds the translatable label of each fact (its key is `key` or `factKey`)."""
-    return [{**f, "label": Message.of(f"fact.{f.get('key') or f.get('factKey')}")} for f in facts]
-
-
-def warnings_as_messages(warnings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    result = []
-    for w in warnings or []:
-        message = w.get("message")
-        if isinstance(message, dict) and "code" in message:
-            message = Message.from_dict(message)
-        result.append({"code": w.get("code"), "message": message, "detail": w.get("detail") or {}})
-    return result
 
 
 class FlightContext:
@@ -55,30 +40,29 @@ class FlightContext:
 
 class FlightQueryService:
     def __init__(self, projects: ProjectQueryService, context: FlightContext,
-                 extractor: ReportExtractor) -> None:
+                 reports: ReportRepository) -> None:
         self._projects = projects
         self._context = context
-        self._extractor = extractor
+        self._reports = reports
 
     def flights(self, project_id: int) -> list[dict[str, Any]]:
         self._projects.require(project_id)
-        return self._extractor.flights(project_id)
+        return self._reports.flights(project_id)
 
     def status(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
-        row = self._extractor.status(flight.id)
+        row = self._reports.status(flight.id)
         base = {"flightId": flight.id, "flightCode": flight.code}
         if row is None:
             # A flight without a report is a legitimate state («no report»), not an error.
-            return {**base, "status": None, "indexStatus": None, "chatAvailable": False,
-                    "chatReason": chat_unavailable_reason(None, None)}
-        reason = chat_unavailable_reason(row.get("status"), row.get("indexStatus"))
-        return {**base, **row, "warnings": warnings_as_messages(row.get("warnings")),
-                "chatAvailable": reason is None, "chatReason": reason}
+            return {**base, "reportId": None, "indexStatus": None, "chatAvailable": False,
+                    "chatReason": chat_unavailable_reason(None, has_report=False)}
+        reason = chat_unavailable_reason(row["indexStatus"], has_report=True)
+        return {**base, **row, "chatAvailable": reason is None, "chatReason": reason}
 
     def geojson(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
-        return self._extractor.geojson(flight.id)
+        return self._reports.geojson(flight.id)
 
     def require_chat_available(self, project_id: int, flight_id: int) -> dict[str, Any]:
         status = self.status(project_id, flight_id)
@@ -111,11 +95,11 @@ class _Area:
 class ProjectSummaryQueryService:
 
     def __init__(self, projects: ProjectQueryService,
-                 vectors: VectorLayerQueryService, extractor: ReportExtractor,
+                 vectors: VectorLayerQueryService, reports: ReportRepository,
                  division: PoliticalDivision, t: Translator) -> None:
         self._projects = projects
         self._vectors = vectors
-        self._extractor = extractor
+        self._reports = reports
         self._division = division
         self._t = t
 
@@ -123,7 +107,7 @@ class ProjectSummaryQueryService:
         project = self._projects.require(project_id)
         vectors = self._vectors.of_project(project_id)
         try:
-            flights = self._extractor.flights(project_id)
+            flights = self._reports.flights(project_id)
         except Exception as exc:  # noqa: BLE001
             log.warning("The flights of project %s could not be queried: %s", project_id, exc)
             flights = None
@@ -137,8 +121,8 @@ class ProjectSummaryQueryService:
                          (min(x.min_lat for x in b) + max(x.max_lat for x in b)) / 2, "LAYERS")
         elif flights:
             for f in flights:
-                if f.get("reportStatus") == "READY":
-                    b = self._extractor.bounding_box(f["flightId"])
+                if f["reportId"]:
+                    b = self._reports.bounding_box(f["flightId"])
                     if b:
                         area = _Area(b["minLon"], b["minLat"], b["maxLon"], b["maxLat"],
                                      (b["minLon"] + b["maxLon"]) / 2,
@@ -153,7 +137,6 @@ class ProjectSummaryQueryService:
                         "centerLat": area.center_lat, "origin": area.origin,
                         "attribution": self._division.attribution()}
 
-        statuses = [f.get("reportStatus") for f in (flights or [])]
         chat = self._chat_state(flights)
         text = self._write(project.name, len(vectors), location, area, chat)
         return {
@@ -161,9 +144,6 @@ class ProjectSummaryQueryService:
             "extent": None if area is None else {"minLon": area.min_lon, "minLat": area.min_lat,
                                                  "maxLon": area.max_lon, "maxLat": area.max_lat},
             "layers": len(vectors), "flights": len(flights or []),
-            "readyReports": statuses.count("READY"),
-            "processingReports": statuses.count("PENDING") + statuses.count("PROCESSING"),
-            "failedReports": statuses.count("FAILED"),
             "chat": chat, "text": text,
         }
 
@@ -186,16 +166,13 @@ class ProjectSummaryQueryService:
             return {"state": "UNAVAILABLE", "available": False,
                     "message": t("summary.chat.unavailable")}
         ready = sum(1 for f in flights if f.get("chatAvailable"))
-        processing = sum(1 for f in flights if f.get("reportStatus") in ("PENDING", "PROCESSING")
-                         or (f.get("reportStatus") == "READY"
-                             and f.get("indexStatus") in (None, "PENDING", "INDEXING")))
-        failed = sum(1 for f in flights if f.get("reportStatus") == "FAILED"
-                     or f.get("indexStatus") == "FAILED")
+        with_report = [f for f in flights if f["reportId"]]
+        failed = sum(1 for f in with_report if can_be_replaced(f["indexStatus"]))
         if ready > 0:
             return {"state": "AVAILABLE", "available": True,
                     "message": t("summary.chat.available.one") if ready == 1
                     else t("summary.chat.available.other", count=ready)}
-        if processing > 0:
+        if len(with_report) > failed:
             return {"state": "PROCESSING", "available": False,
                     "message": t("summary.chat.processing")}
         if failed > 0:

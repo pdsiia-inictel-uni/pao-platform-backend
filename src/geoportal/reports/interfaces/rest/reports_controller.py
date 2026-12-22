@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path as FilePath
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Path, Request, UploadFile
-from fastapi.responses import FileResponse, Response
 
 from geoportal.container import Services, services
 from geoportal.projects.interfaces.rest.access import Editor
 from geoportal.reports.domain.exceptions import ReportRejected
-from geoportal.reports.infrastructure.rendering.pages import page_png
 from geoportal.shared.interfaces.rest.localization import localized_json
 from geoportal.shared.interfaces.rest.responses import client_ip
 
@@ -21,65 +17,29 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/projects/{project_id}", tags=["Reports"])
 
 ProjectId = Annotated[int, Path(ge=1)]
-PageNumber = Annotated[int, Path(ge=1, le=500)]
 
 
 def has_file(file: UploadFile | None) -> bool:
-    return file is not None and bool(file.filename) and (file.size or 0) > 0
+    return file is not None and bool(file.filename)
 
 
-def png_response(path: FilePath) -> FileResponse:
-    return FileResponse(path, media_type="image/png",
-                        headers={"Cache-Control": "private, max-age=3600"})
-
-
-@router.post("/reports/previews", status_code=201, tags=["PDF preview"],
-             summary="Uploads a PDF to the waiting area and returns its preview",
-             description="It registers nothing: it reads the PDF and returns the flight it "
-                         "declares, its figures, its warnings and the number of pages, to review "
-                         "them before confirming.")
-def create_preview(project_id: ProjectId, _: Editor, report: UploadFile = File(...),
-                   s: Services = Depends(services)):
+@router.post("/reports/previews", summary="Reads a flight report without registering it",
+             description="Validates the `datos_vuelo.json` of Telepalma and returns the flight it "
+                         "declares, its figures and its warnings, to review them before uploading "
+                         "it. Nothing is stored.")
+def preview(project_id: ProjectId, _: Editor, report: UploadFile = File(...),
+            s: Services = Depends(services)):
     if not has_file(report):
         raise ReportRejected("upload.no-file-received")
-    return localized_json(s.reports.preview(project_id, report.file, report.filename),
-                          status_code=201)
+    return localized_json(s.reports.preview(project_id, report.file, report.filename))
 
 
-@router.get("/reports/previews/{token}", tags=["PDF preview"],
-            summary="Queries a pending preview again")
-def get_preview(project_id: ProjectId, _: Editor, token: UUID, s: Services = Depends(services)):
-    return localized_json(s.reports.get_preview(project_id, token))
-
-
-@router.get("/reports/previews/{token}/pages/{number}", tags=["PDF preview"],
-            summary="Page of the preview rendered as PNG", response_class=FileResponse)
-def get_preview_page(project_id: ProjectId, _: Editor, token: UUID, number: PageNumber,
-                     s: Services = Depends(services)):
-    path = s.reports.preview_path(project_id, token)
-    return png_response(page_png(path, number, path.parent))
-
-
-@router.post("/reports/previews/{token}/confirm", status_code=201, tags=["PDF preview"],
-             summary="Confirms the reviewed PDF",
-             description="Registers the flight if it did not exist and starts the extraction "
-                         "and the semantic indexing. The chat is enabled when they finish. "
-                         "Each project has a single report: 409 if it already has one, unless "
-                         "it could not be processed; then that one is deleted.")
-def confirm_preview(project_id: ProjectId, _: Editor, token: UUID, s: Services = Depends(services)):
-    return localized_json(s.reports.confirm(project_id, token), status_code=201)
-
-
-@router.delete("/reports/previews/{token}", status_code=204, tags=["PDF preview"],
-               summary="Discards the preview without registering anything")
-def discard_preview(project_id: ProjectId, _: Editor, token: UUID, s: Services = Depends(services)):
-    s.reports.discard(project_id, token)
-    return Response(status_code=204)
-
-
-@router.post("/uploads", status_code=201, summary="Uploads the PDF report, the KML layer, or both",
-             description="Multipart: `report` (PDF, optional), `layer` (KML, optional). "
-                         "409 if the project already has its PDF or its KML: one of each.")
+@router.post("/uploads", status_code=201, summary="Uploads the flight report, the KML layer, or both",
+             description="Multipart: `report` (`datos_vuelo.json` of Telepalma, optional), `layer` "
+                         "(KML, optional). The semantic index is built in the background and the "
+                         "chat is enabled when it finishes. 409 if the project already has its "
+                         "report or its KML: one of each. A report that could not be processed "
+                         "gives its place to the new one.")
 def upload(project_id: ProjectId, _: Editor, request: Request,
            report: UploadFile | None = File(default=None),
            layer: UploadFile | None = File(default=None),
@@ -98,4 +58,3 @@ def upload(project_id: ProjectId, _: Editor, request: Request,
 @router.get("/summary", summary="Location, layers and chat state")
 def get_summary(project_id: ProjectId, s: Services = Depends(services)):
     return localized_json(s.project_summary.summary(project_id))
-

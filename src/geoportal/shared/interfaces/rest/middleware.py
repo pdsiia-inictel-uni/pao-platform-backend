@@ -177,8 +177,7 @@ class RequestRateLimit:
         await _respond(send, 429, "error.rate-limit", int(self.quota.period))
 
 
-UPLOAD_ROUTES = re.compile(
-    r"^/api/v1/projects/\d+/(uploads|reports/previews|flights/\d+/report)$")
+UPLOAD_ROUTES = re.compile(r"^/api/v1/projects/\d+/(uploads|reports/previews)$")
 
 
 class UploadLimit:
@@ -213,7 +212,9 @@ class UploadLimit:
             return
 
         client = _client(scope)
-        if self.enabled and not self.quota.consume(client):
+        # A preview stores nothing: only what is uploaded spends the quota.
+        counts = self.enabled and path.endswith("/uploads")
+        if counts and not self.quota.consume(client):
             log.warning("Upload quota exhausted for %s", client)
             await _respond(send, 429, "error.upload-rate-limit", int(self.quota.period))
             return

@@ -1,7 +1,7 @@
 [project]
 name = "geoportal"
 version = "1.0.0"
-description = "Aguajal geoportal — backend (modular monolith, DDD) with semantic search over the PDF report"
+description = "Aguajal geoportal — backend (modular monolith, DDD) with semantic search over the flight reports"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -13,8 +13,6 @@ dependencies = [
     "alembic>=1.14",
     "sqlalchemy>=2.0",
     "httpx>=0.28",
-    "pdfplumber>=0.11.4",
-    "pillow>=13.0",
     "shapely>=2.0",
     "defusedxml>=0.7",
     "argon2-cffi>=23.1",
@@ -63,7 +61,7 @@ source_modules = [
     "geoportal.vectors.domain",
     "geoportal.identity.domain",
 ]
-forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL", "argon2"]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "argon2"]
 
 [[tool.importlinter.contracts]]
 name = "The application layer does not depend on frameworks"
@@ -78,7 +76,7 @@ source_modules = [
     "geoportal.vectors.application",
     "geoportal.identity.application",
 ]
-forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "pdfplumber", "PIL", "argon2"]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "argon2"]
 
 [[tool.importlinter.contracts]]
 name = "Layers of each bounded context: interfaces > infrastructure > application > domain"

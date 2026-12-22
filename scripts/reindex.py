@@ -1,4 +1,6 @@
-"""Indexes again the already extracted reports (semantic search)."""
+"""Indexes again the registered reports (semantic search).
+
+Only the ones registered from Telepalma: the others keep the index they have."""
 
 from __future__ import annotations
 
@@ -14,7 +16,8 @@ def main(ids: list[int]) -> int:
         s = build()
         with connection() as conn:
             rows = conn.execute(
-                "SELECT id, flight_id, project_id FROM rag.reports WHERE status = 'READY' "
+                "SELECT id, flight_id, project_id FROM rag.reports "
+                "WHERE template_version LIKE 'telepalma-%%' "
                 + ("AND id = ANY(%s) " if ids else "") + "ORDER BY id",
                 (ids,) if ids else None).fetchall()
         for r in rows:
