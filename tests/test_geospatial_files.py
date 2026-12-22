@@ -84,8 +84,6 @@ class TestGeoTiffInspector:
         assert m.crs_status is CrsStatus.NOT_RESOLVABLE
 
     def test_declared_bomb_is_not_decompressed(self, tmp_path):
-        # A hand written header that DECLARES 60,000 × 60,000 pixels (3600 MP) in
-        # less than 200 bytes: the declaration is read, never the pixels.
         import struct
         entries = [(256, 4, 1, 60_000), (257, 4, 1, 60_000), (258, 3, 1, 8), (277, 3, 1, 3)]
         ifd = struct.pack("<H", len(entries)) + b"".join(

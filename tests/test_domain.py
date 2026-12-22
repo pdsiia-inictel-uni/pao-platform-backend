@@ -271,3 +271,39 @@ def test_real_political_division_locates_parinari():
     )
     found = GeoJsonPoliticalDivision().locate(Extent.in_wgs84(-74.494, -4.616, -74.491, -4.611))
     assert found.departments == ["Loreto"] and found.provinces == ["Loreto"]
+
+
+class TestNewPassword:
+    """The minimum is 6 characters; the most used short passwords are refused."""
+
+    def test_six_characters_are_enough(self):
+        from geoportal.identity.domain.model.user import check_new_password
+        assert check_new_password("palmar", "ana@inictel.edu.pe") == "palmar"
+
+    @pytest.mark.parametrize("password", ["", "abc", "palma"])
+    def test_shorter_is_refused(self, password):
+        from geoportal.identity.domain.model.user import check_new_password
+        with pytest.raises(InvalidDomainValue) as e:
+            check_new_password(password, "ana@inictel.edu.pe")
+        assert e.value.code == "user.password-too-short"
+
+    @pytest.mark.parametrize("password", ["123456", "Qwerty", "aaaaaa", "anaana"])
+    def test_obvious_is_refused(self, password):
+        from geoportal.identity.domain.model.user import check_new_password
+        with pytest.raises(InvalidDomainValue):
+            check_new_password(password, "ana@inictel.edu.pe")
+
+
+class TestTemporaryPassword:
+    """Short and easy to type: 8 lower-case letters and digits, no look-alikes."""
+
+    def test_eight_readable_characters_with_letters_and_digits(self):
+        from geoportal.identity.infrastructure.security.passwords import TokenSecrets
+
+        secrets_ = TokenSecrets()
+        for _ in range(200):
+            p = secrets_.temporary_password()
+            assert len(p) == 8
+            assert p == p.lower() and "-" not in p
+            assert not set(p) & set("0o1li")
+            assert any(c.isdigit() for c in p) and any(c.isalpha() for c in p)

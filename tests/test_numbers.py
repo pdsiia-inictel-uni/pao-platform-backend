@@ -23,8 +23,6 @@ from geoportal.reports.infrastructure.parser.numbers import parse_decimal, parse
         ("0", Decimal("0")),
         ("-4,611699", Decimal("-4.611699")),
         ("  8,36  ", Decimal("8.36")),
-        # Non ASCII thousands separator: the generator could change the space
-        # without changing the template.
         ("77 288,57", Decimal("77288.57")),  # NO-BREAK SPACE
         ("77 288,57", Decimal("77288.57")),  # NARROW NO-BREAK SPACE
     ],
@@ -36,8 +34,7 @@ def test_accepts_the_format_of_the_report(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        # The real corrupted field of the fixture. It is THE reason this parser is
-        # strict: a tolerant regex would get a plausible «23,55» out of it.
+        # The real corrupted field of the fixture.
         "pro2c3e,s5a5d %as",
         "pro2c3e,s5a5d",
         "-",  # «could not be measured»

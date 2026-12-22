@@ -1,5 +1,3 @@
-"""Domain services of the reports context: chat availability, consistency
-between the report and the layers of the flight, and file name sanitizing."""
 
 from __future__ import annotations
 
@@ -12,11 +10,7 @@ from .model.value_objects import Finding, IndexStatus, PublishedRaster, ReportSt
 
 
 def chat_unavailable_reason(status: str | None, index: str | None) -> Message | None:
-    """`None` if the chat is available; otherwise the reason, in the user's words.
-
-    The chat is ONLY about the confirmed PDF: it requires the extracted report
-    (READY) and its fragments indexed for the semantic search (index READY).
-    """
+    """None if the chat is available; otherwise the reason, in the user's words."""
     if status is None:
         return Message.of("chat.unavailable.no-report")
     if status == ReportStatus.FAILED:
@@ -44,11 +38,7 @@ def _coordinates(e: Extent) -> str:
 
 def compare_with_layers(declared: dict[str, str], published: list[PublishedRaster],
                         box: Extent | None) -> list[Finding]:
-    """Compares what the report DECLARES with what is PUBLISHED.
-
-    Names can deceive (a rename); geometry cannot: if the orthophoto does not
-    overlap the points of the report, it belongs to another flight.
-    """
+    """Compares what the report DECLARES with what is PUBLISHED."""
     if not declared:
         return [Finding("NO_REPORT", Severity.WARNING, Message.of("validation.no-report"))]
     if not published:

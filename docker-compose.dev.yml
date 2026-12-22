@@ -1,23 +1,7 @@
-# =============================================================================
-#  DEVELOPMENT environment — database of the Python backend.
-#
-#  Development topology:
-#    · PostgreSQL + PostGIS + pgvector       -> Docker, here (pao-db, port 5435)
-#    · GeoServer                             -> Docker, existing container on :8080
-#    · Ollama (gemma4:e2b + embeddinggemma)  -> Docker, existing container on :11434
-#    · FastAPI backend                       -> on the host (uvicorn, port 8000)
-#    · Angular frontend                      -> on the host (npm start, port 4200)
-#
-#  Port 5435: 5432/5433 are taken by other PostgreSQL servers of the machine and
-#  5434 by the database of the Java system (aguajales-db-dev), which stays intact.
-#
-#  Usage:
-#    docker compose -f docker-compose.dev.yml up -d --build
-#
-#  `name: pao` is MANDATORY: without it, Compose takes the folder name
-#  («backend»), the same as the Java project's, and bringing this file up would
-#  recreate the aguajales-db-dev container (same project, same service).
-# =============================================================================
+# Local database (PostGIS + pgvector) on port 5435.
+# GeoServer (:8080) and Ollama (:11434) run in their own containers; backend and
+# frontend run on the host. Usage: docker compose -f docker-compose.dev.yml up -d --build
+# `name: pao` keeps Compose from reusing the project name "backend" of another stack.
 name: pao
 
 services:

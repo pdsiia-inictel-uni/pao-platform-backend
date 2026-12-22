@@ -1,9 +1,4 @@
-"""ASGI middlewares: language, security headers, per-IP quotas and upload slots.
-
-They are written as plain ASGI (and not with `BaseHTTPMiddleware`) so they do
-not interfere with the SSE stream of the chat: the response has to go out token
-by token, with no intermediate layer buffering it.
-"""
+"""ASGI middlewares: language, security headers, per-IP quotas and upload slots."""
 
 from __future__ import annotations
 
@@ -53,8 +48,6 @@ def _headers(scope: Scope) -> dict[str, str]:
 
 
 class LanguageMiddleware:
-    """Resolves the language of the request from `Accept-Language` (English by
-    default) and announces it back with `Content-Language`."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -128,13 +121,7 @@ class _Bucket:
 
 
 class ClientQuota:
-    """In-memory buckets, one per IP, with a memory bound.
-
-    No Redis: there is a single instance, and an approximate quota actually
-    enforced is worth more than an exact one that adds a service to the
-    deployment. Above `max_clients` the tracking restarts: a one-off amnesty,
-    better than the counter itself becoming a memory exhaustion vector.
-    """
+    """In-memory buckets, one per IP, with a memory bound."""
 
     def __init__(self, capacity: int, period: float, max_clients: int) -> None:
         self.capacity = capacity
@@ -190,8 +177,6 @@ class RequestRateLimit:
         await _respond(send, 429, "error.rate-limit", int(self.quota.period))
 
 
-#: Upload routes: they cost hundreds of MB of traffic, disk and ingestion, so
-#: they do not share the budget of a pixel query.
 UPLOAD_ROUTES = re.compile(
     r"^/api/v1/projects/\d+/(uploads|reports/previews|flights/\d+/report)$")
 
@@ -217,8 +202,7 @@ class UploadLimit:
         is_upload = scope.get("method") == "POST" and UPLOAD_ROUTES.match(path) is not None
         limit = self.max_size(path) if is_upload else self.general_max_size
 
-        # First size barrier: the declared length. It is rejected BEFORE reading
-        # the body, with a readable 413 instead of a dropped connection.
+        # First size barrier: the declared length.
         declared = _headers(scope).get("content-length")
         if declared and declared.isdigit() and int(declared) > limit:
             await _respond(send, 413, "error.file-too-large")
@@ -239,8 +223,7 @@ class UploadLimit:
             await _respond(send, 429, "error.upload-busy", 30)
             return
 
-        # Second barrier: what is REALLY received. Content-Length is written by
-        # the sender; a chunked request does not declare it.
+        # Second barrier: what is REALLY received.
         received = 0
         exceeded = False
 
@@ -255,8 +238,6 @@ class UploadLimit:
             return message
 
         async def send_unless_exceeded(message: Message) -> None:
-            # FastAPI turns any failure while reading the multipart into a
-            # generic 400; that response is dropped and the readable 413 is sent.
             if not exceeded:
                 await send(message)
 

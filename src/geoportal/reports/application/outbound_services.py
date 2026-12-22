@@ -10,7 +10,6 @@ from typing import Any, BinaryIO, Protocol
 from uuid import UUID
 
 from geoportal.reports.domain.model.value_objects import FlightReference, PublishedRaster
-from geoportal.shared.domain.messages import Message
 
 
 @dataclass(frozen=True)
@@ -65,8 +64,7 @@ class ReportStorage(Protocol):
     def purge_previews(self, older_than_minutes: int) -> int: ...
 
     def delete_project(self, project_id: int) -> int:
-        """Deletes ALL the PDFs of the project (current, replaced and waiting).
-        Returns how many PDFs were deleted."""
+        """Deletes ALL the PDFs of the project (current, replaced and waiting)."""
 
 
 @dataclass(frozen=True)
@@ -103,8 +101,7 @@ class ReportExtractor(Protocol):
         """Reserves the row as PENDING (replacing the previous one of the flight)."""
 
     def process(self, report_id: int, flight_id: int, project_id: int, path: Path) -> bool:
-        """Extracts and persists. It does not propagate: if it fails, the report
-        is left FAILED. Returns `True` if the report ended READY."""
+        """Extracts and persists."""
 
     def delete_report(self, flight_id: int) -> tuple[UUID, str] | None:
         """Deletes the report of the flight (cascade: facts, rows, fragments)."""
@@ -177,18 +174,6 @@ class ProjectRasters(Protocol):
     def link(self, slug: str, flight_id: int, project_id: int) -> bool: ...
 
     def envelope_of_project(self, project_id: int) -> ProjectEnvelope | None: ...
-
-
-@dataclass(frozen=True)
-class Narrative:
-    text: str
-    from_model: bool
-    verified: bool
-    reason: Message | None
-
-
-class SummaryWriter(Protocol):
-    def write(self, facts: dict[str, Any], reference: str, language: str) -> Narrative: ...
 
 
 class BackgroundTasks(Protocol):

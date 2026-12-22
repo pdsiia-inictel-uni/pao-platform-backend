@@ -1,16 +1,4 @@
-"""Commands of the reports context: preview, confirmation, uploads and deletion.
-
-PDF FLOW
---------------------------------------------------------------------------
-  1. PREVIEW: the PDF is saved in a waiting area and read completely, without
-     touching the database. The user sees its pages and what was extracted
-     (flight, figures, warnings) BEFORE anything is registered.
-  2. CONFIRM: only then is the flight created (or reused), the previous report
-     archived, the PDF moved to its final place, and the extraction and, after
-     it, the semantic indexing start in the background.
-  3. When the report is extracted and indexed, the chat about the PDF is enabled.
-Discarding the preview deletes the file without a trace.
-"""
+"""Commands of the reports context: preview, confirmation, uploads and deletion."""
 
 from __future__ import annotations
 
@@ -42,6 +30,12 @@ from geoportal.shared.application.i18n import Translator
 from geoportal.shared.domain.messages import Message
 from geoportal.uploads.application.command_services import UploadedFile, UploadLayerCommandService
 from geoportal.uploads.domain.model.value_objects import ProductType
+from geoportal.vectors.application.command_services import (
+    AcceptedVector,
+    UploadedVector,
+    VectorLayerCommandService,
+)
+from geoportal.vectors.domain.model.value_objects import KML_HEADER_BYTES, is_kml
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +45,19 @@ def _rejection(inspection: Inspection) -> ReportRejected:
         return ReportRejected("report.unknown-template")
     return ReportRejected("report.unreadable",
                           detail=inspection.error_message or "unrecognized format")
+
+
+def _starts_like_kml(content: BinaryIO) -> bool:
+    """Peeks at the first bytes WITHOUT consuming them."""
+    try:
+        if not content.seekable():
+            return False
+        position = content.tell()
+        header = content.read(KML_HEADER_BYTES)
+        content.seek(position)
+    except (OSError, ValueError):
+        return False
+    return is_kml(header)
 
 
 def _date(value: Any) -> date | None:
@@ -76,9 +83,6 @@ def _inspection_resource(i: Inspection) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-#  Preview and confirmation
-# ---------------------------------------------------------------------------
 class ReportCommandService:
     def __init__(self, projects: ProjectQueryService, storage: ReportStorage,
                  extractor: ReportExtractor, flights: ProjectFlights,
@@ -208,42 +212,18 @@ class ReportCommandService:
         if self._extractor.process(report_id, flight_id, project_id, path):
             self._after_extraction(report_id, flight_id, project_id)
 
-    # --- direct replacement on an existing flight -----------------------------------
-    def upload_to_flight(self, project_id: int, flight: FlightReference, flight_code: str,
-                         content: BinaryIO, name: str | None) -> dict[str, Any]:
-        if flight_code != flight.code:
-            raise ReportRejected("report.flight-code-mismatch", code=flight_code,
-                                 flight_id=flight.id, flight=flight.code)
-        preview = self.preview(project_id, content, name)
-        result = self.confirm(project_id, UUID(preview["token"]), flight)
-        if preview["flight"]["code"] != flight.code:
-            result["notes"].append(Message.of("confirm.note.pdf-of-other-flight",
-                                              pdf_flight=preview["flight"]["code"],
-                                              flight=flight.code))
-        return {"reportId": result["report"]["reportId"], "status": "PENDING",
-                "sha256": preview["sha256"], "sizeBytes": preview["sizeBytes"],
-                "archivedPreviousFile": result["report"]["archivedPreviousFile"],
-                "notes": result["notes"],
-                "message": Message.of("report.processing")}
 
-
-# ---------------------------------------------------------------------------
-#  Combined upload (PDF and/or layer in a single request)
-# ---------------------------------------------------------------------------
 class ProjectUploadCommandService:
-    """PDF and/or layer in a single gesture.
-
-    A PDF that arrives here is confirmed without preview (whoever uses this
-    route already decided). The user interface uses the preview for the PDF and
-    this route only for the layer.
-    """
+    """PDF and/or layer in a single gesture."""
 
     def __init__(self, projects: ProjectQueryService, reports: ReportCommandService,
-                 upload_layer: UploadLayerCommandService, flights: ProjectFlights,
+                 upload_layer: UploadLayerCommandService,
+                 upload_vector: VectorLayerCommandService, flights: ProjectFlights,
                  rasters: ProjectRasters) -> None:
         self._projects = projects
         self._reports = reports
         self._upload_layer = upload_layer
+        self._upload_vector = upload_vector
         self._flights = flights
         self._rasters = rasters
 
@@ -254,11 +234,16 @@ class ProjectUploadCommandService:
         if report is None and layer is None:
             raise ReportRejected("upload.no-file")
 
-        accepted = None
+        accepted = vector = None
         if layer is not None:
             content, name, size = layer
-            accepted = self._upload_layer.handle(UploadedFile(
-                name, size, content, source_ip, product, project_id))
+            if _starts_like_kml(content):
+                # A KML has no product type: what it draws is in the file itself.
+                vector = self._upload_vector.upload(
+                    UploadedVector(name, content, source_ip, project_id))
+            else:
+                accepted = self._upload_layer.handle(UploadedFile(
+                    name, size, content, source_ip, product, project_id))
 
         result: dict[str, Any] = {"flightId": None, "flightCode": None, "flightCreated": False,
                                   "report": None, "layer": None, "notes": []}
@@ -276,10 +261,20 @@ class ProjectUploadCommandService:
                     result["flightId"], result["flightCode"] = flight.id, flight.code
                 else:
                     notes.append(Message.of("upload.note.link-failed", flight=flight.code))
-            result["layer"] = {"slug": slug, "title": accepted.upload.title,
+            result["layer"] = {"slug": slug, "title": accepted.upload.title, "kind": "RASTER",
                                "warnings": accepted.warnings}
             notes.extend(accepted.warnings)
+        if vector is not None:
+            self._add_vector(result, vector)
         return result
+
+    @staticmethod
+    def _add_vector(result: dict[str, Any], vector: AcceptedVector) -> None:
+        layer = vector.layer
+        result["layer"] = {"slug": layer.slug.value, "title": layer.title, "kind": "VECTOR",
+                           "features": layer.feature_count, "warnings": vector.warnings}
+        result["notes"].append(Message.of("kml.note.added", count=layer.feature_count))
+        result["notes"].extend(vector.warnings)
 
     def _flight_for_lone_layer(self, project_id: int, notes: list[Message]
                                ) -> FlightReference | None:
@@ -293,24 +288,8 @@ class ProjectUploadCommandService:
         return self._flights.single(project_id)
 
 
-# ---------------------------------------------------------------------------
-#  Delete a project
-# ---------------------------------------------------------------------------
 class DeleteProjectCommandService:
-    """Deletes a project and EVERYTHING that belongs to it, leaving no orphans.
-
-    Order, and why:
-      1. Layers: they are withdrawn from GeoServer —publication and files— and
-         their row is deleted. If GeoServer does not answer, the deletion STOPS
-         and the project is kept: deleting it anyway would leave published
-         layers without an owner and no way to withdraw them from the app.
-      2. Database: deleting the project removes in cascade its flights, reports,
-         figures, per-image results, fragments with their vectors (pgvector) and
-         chat conversations.
-      3. PDF files: the project folder (current and replaced reports) and its
-         pending previews. It goes after the database so a failure there does
-         not leave rows pointing to files already deleted.
-    """
+    """Deletes a project and EVERYTHING that belongs to it, leaving no orphans."""
 
     def __init__(self, projects: ProjectRepository, rasters: ProjectRasters,
                  withdraw_layer: Callable[[str, str], bool], storage: ReportStorage,
@@ -343,6 +322,9 @@ class DeleteProjectCommandService:
                  contents["reports"], pdfs, contents["fragments"], contents["messages"])
         t = self._t
         parts = [t("project.deleted.layers", count=withdrawn)] if withdrawn else []
+        vector_layers = contents.get("vector_layers") or 0
+        if vector_layers:
+            parts.append(t("project.deleted.vector-layers", count=vector_layers))
         if contents["reports"] or pdfs:
             parts.append(t("project.deleted.reports", reports=contents["reports"], pdfs=pdfs))
         if contents["fragments"]:
@@ -350,6 +332,7 @@ class DeleteProjectCommandService:
         return {
             "deleted": True,
             "withdrawnLayers": withdrawn,
+            "vectorLayers": vector_layers,
             "flights": contents["flights"],
             "reports": contents["reports"],
             "deletedPdfs": pdfs,

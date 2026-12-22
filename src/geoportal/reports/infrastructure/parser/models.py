@@ -1,8 +1,4 @@
-"""Structures returned by the parser.
-
-They deliberately mirror the `rag` schema, so persisting them is a mechanical
-translation and not a reinterpretation. What is `None` here is `NULL` there.
-"""
+"""Structures returned by the parser."""
 
 from __future__ import annotations
 
@@ -61,12 +57,7 @@ class Flight:
 
 @dataclass
 class SummaryFact:
-    """One row of `rag.summary_facts`.
-
-    `confidence = 0.0` with `numeric_value = None` is how the system says «this
-    was in the report but could not be read». It is a different state from «it
-    was not there», and the chat must be able to tell them apart.
-    """
+    """One row of rag.summary_facts."""
 
     fact_key: str
     fact_value: str | None
@@ -78,13 +69,7 @@ class SummaryFact:
 
 @dataclass
 class ImageResult:
-    """One row of `rag.image_results`.
-
-    For `status = FAILED`, coverage/area/trees are `None` — never 0. The report
-    writes «-» and that means «it could not be measured», not «it measured zero».
-    The coordinate, on the other hand, DOES come and IS kept: it is what shows on
-    the map where the processing gaps were.
-    """
+    """One row of rag.image_results."""
 
     image_index: int
     filename: str

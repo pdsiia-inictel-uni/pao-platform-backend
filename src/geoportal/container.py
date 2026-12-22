@@ -1,8 +1,4 @@
-"""Composition root: the only place that knows which adapter implements each port.
-
-Application services know nothing about FastAPI, psycopg or httpx; here they
-receive their dependencies already built.
-"""
+"""Composition root: the only place that knows which adapter implements each port."""
 
 from __future__ import annotations
 
@@ -27,6 +23,20 @@ from geoportal.catalog.infrastructure.persistence.repositories import SqlRasterL
 from geoportal.geoservices.infrastructure.geoserver.rest_client import (
     GeoServerRestPublisher,
     read_client,
+)
+from geoportal.identity.application.command_services import (
+    AdministratorBootstrap,
+    AuthenticationService,
+    UserAdministrationService,
+)
+from geoportal.identity.application.login_throttle import LoginThrottle
+from geoportal.identity.infrastructure.persistence.repositories import (
+    SqlSessionRepository,
+    SqlUserRepository,
+)
+from geoportal.identity.infrastructure.security.passwords import (
+    Argon2PasswordHasher,
+    TokenSecrets,
 )
 from geoportal.knowledge.application.command_services import (
     REPORT_LANGUAGE,
@@ -53,7 +63,6 @@ from geoportal.reports.application.query_services import (
     FlightQueryService,
     ProjectSummaryQueryService,
 )
-from geoportal.reports.infrastructure.llm.summary_writer import OllamaSummaryWriter
 from geoportal.reports.infrastructure.persistence.extraction import PdfReportExtractor
 from geoportal.reports.infrastructure.persistence.flights import (
     SqlProjectFlights,
@@ -65,6 +74,7 @@ from geoportal.shared.infrastructure.configuration import MB, Settings, settings
 from geoportal.shared.infrastructure.database import connection
 from geoportal.shared.infrastructure.i18n import RequestTranslator
 from geoportal.shared.infrastructure.ollama import Ollama
+from geoportal.shared.infrastructure.viewer_context import current_viewer
 from geoportal.territory.infrastructure.geojson.political_division import (
     GeoJsonPoliticalDivision,
 )
@@ -79,6 +89,12 @@ from geoportal.uploads.infrastructure.kmz.conversion import (
 )
 from geoportal.uploads.infrastructure.persistence.repositories import SqlUploadRepository
 from geoportal.uploads.infrastructure.storage.temporary_storage import TemporaryUploadStorage
+from geoportal.vectors.application.command_services import VectorLayerCommandService
+from geoportal.vectors.application.query_services import VectorLayerQueryService
+from geoportal.vectors.domain.model.value_objects import VectorLimits
+from geoportal.vectors.domain.services import VectorPolicy
+from geoportal.vectors.infrastructure.kml.reader import SafeKmlReader
+from geoportal.vectors.infrastructure.persistence.repositories import SqlVectorLayerRepository
 
 log = logging.getLogger(__name__)
 
@@ -88,12 +104,7 @@ def now() -> datetime:
 
 
 class ThreadedBackgroundTasks:
-    """Background work (extraction + indexing) outside the request cycle.
-
-    No external queue: the work is short, and if the process restarted half way
-    the PDF is still on disk and confirming it again is enough. Two threads: the
-    parsing is CPU intensive and so is the embedding model, on CPU.
-    """
+    """Background work (extraction + indexing) outside the request cycle."""
 
     def __init__(self, threads: int = 2) -> None:
         self._executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="background")
@@ -122,6 +133,11 @@ class Services:
     flight_context: FlightContext
     project_summary: ProjectSummaryQueryService
     chat: ReportChatService
+    vector_layers: VectorLayerQueryService
+    vector_commands: VectorLayerCommandService
+    authentication: AuthenticationService
+    user_administration: UserAdministrationService
+    administrator: AdministratorBootstrap
     indexer: ReportIndexer
     extractor: PdfReportExtractor
     report_storage: DiskReportStorage
@@ -154,8 +170,7 @@ def build(cfg: Settings | None = None) -> Services:
     flights = SqlProjectFlights(connection)
     rasters = SqlProjectRasters(connection)
 
-    # --- uploads ------------------------------------------------------------------------
-    # Layers are only kept in GeoServer: here, one temporary copy per upload.
+    # uploads
     policy = UploadPolicy(UploadLimits(
         cfg.max_upload_size, cfg.app_upload_max_megapixels, cfg.app_upload_min_bands,
         cfg.app_upload_max_bands, cfg.app_upload_max_per_source))
@@ -167,13 +182,19 @@ def build(cfg: Settings | None = None) -> Services:
                                              policy, cfg.app_upload_workspace, now)
 
     def withdraw_layer(slug: str, wms_layer: str) -> bool:
-        # If GeoServer fails, the exception stops the project deletion (503): the
-        # row of a layer that is still published is not deleted.
         publisher.unpublish(LayerName.from_qualified(wms_layer, cfg.app_upload_workspace))
         return uploads.delete(LayerSlug(slug))
 
-    # --- projects and reports -----------------------------------------------------------
-    project_queries = ProjectQueryService(projects)
+    # projects and reports
+    project_queries = ProjectQueryService(projects, current_viewer)
+
+    # --- vector layers (KML): PostGIS only, never GeoServer -----------------------------
+    vectors = SqlVectorLayerRepository(connection)
+    vector_commands = VectorLayerCommandService(
+        project_queries, vectors, SafeKmlReader(),
+        VectorPolicy(VectorLimits(cfg.max_vector_size, cfg.app_vector_max_features,
+                                  cfg.app_vector_max_vertices, cfg.app_upload_max_per_source)),
+        now)
     context = FlightContext(project_queries, flights)
     report_storage = DiskReportStorage(cfg.reports_directory)
     extractor = PdfReportExtractor(connection, report_storage.relative)
@@ -192,6 +213,18 @@ def build(cfg: Settings | None = None) -> Services:
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
                              cfg.app_rag_max_distance)
 
+    # --- identity ------------------------------------------------------------------
+    users = SqlUserRepository(connection)
+    sessions = SqlSessionRepository(connection)
+    hasher, secrets = Argon2PasswordHasher(), TokenSecrets()
+    delete_project = DeleteProjectCommandService(projects, rasters, withdraw_layer,
+                                                 report_storage, t)
+    authentication = AuthenticationService(
+        users, sessions, hasher, secrets,
+        LoginThrottle(cfg.app_login_max_failures, cfg.app_login_lockout_minutes * 60),
+        now, cfg.app_session_hours)
+
+    vector_layers = VectorLayerQueryService(project_queries, vectors)
     return Services(
         settings=cfg,
         raster_layers=RasterLayerQueryService(raster_layers),
@@ -201,18 +234,24 @@ def build(cfg: Settings | None = None) -> Services:
                                  cfg.app_geoserver_default_gsd_cm),
             PixelSampleAssembler(NoDataPixelPolicy(), UtmConverter()), now),
         project_queries=project_queries,
-        project_commands=ProjectCommandService(projects),
-        delete_project=DeleteProjectCommandService(projects, rasters, withdraw_layer,
-                                                   report_storage, t),
+        project_commands=ProjectCommandService(projects, project_queries),
+        delete_project=delete_project,
         project_uploads=ProjectUploadCommandService(project_queries, reports, upload_layer,
-                                                    flights, rasters),
+                                                    vector_commands, flights, rasters),
         reports=reports,
         flights=flight_queries,
         flight_context=context,
-        project_summary=ProjectSummaryQueryService(project_queries, rasters, extractor,
-                                                   GeoJsonPoliticalDivision(),
-                                                   OllamaSummaryWriter(ollama), t),
+        project_summary=ProjectSummaryQueryService(project_queries, rasters, vector_layers,
+                                                   extractor,
+                                                   GeoJsonPoliticalDivision(), t),
         chat=chat,
+        vector_layers=vector_layers,
+        vector_commands=vector_commands,
+        authentication=authentication,
+        user_administration=UserAdministrationService(users, sessions, hasher, secrets,
+                                                      projects.ids_owned_by,
+                                                      delete_project.handle),
+        administrator=AdministratorBootstrap(users, hasher, projects.adopt_orphans),
         indexer=indexer,
         extractor=extractor,
         report_storage=report_storage,

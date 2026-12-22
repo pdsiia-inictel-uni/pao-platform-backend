@@ -20,8 +20,6 @@ from .model.value_objects import (
 
 
 class NoDataPixelPolicy:
-    """«No data» —outside the flight, alpha 0 or sentinel values— is never shown
-    as a black that looks like a measurement."""
 
     SENTINEL_THRESHOLD = 1e30
 

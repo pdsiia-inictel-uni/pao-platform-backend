@@ -28,7 +28,5 @@ class PixelQueryService:
         if layer is None:
             raise LayerNotFound(identity.value)
         layer.require_queryable()
-        # A point outside the extent does not bother the map server: the domain
-        # already knows there is no information there.
         bands = self._values.query(layer, point) if layer.contains(point) else []
         return self._assembler.assemble(layer, point, bands, now)

@@ -1,13 +1,4 @@
-"""TEMPORARY storage of the uploaded layers.
-
-The backend does not keep the layers: the only store of a KMZ or a GeoTIFF is
-GeoServer, which keeps its own copy when it receives it. Here the file only
-lives as long as the upload —validating it, reading its header, converting the
-KMZ and publishing it— in a temporary folder of the operating system (%TEMP% or
-/tmp), deleted at the end whether the publication worked or not.
-
-The name on disk is the generated slug, never the name the client sent.
-"""
+"""TEMPORARY storage of the uploaded layers."""
 
 from __future__ import annotations
 

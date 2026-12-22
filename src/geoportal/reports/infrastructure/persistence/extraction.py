@@ -1,9 +1,4 @@
-"""PDF extraction (deterministic parser) and persistence in the `rag` schema.
-
-Every write of a report happens in ONE transaction. A half report —facts yes,
-detail table no— would be worse than none: the cross validations would match by
-chance and the chat would answer with full confidence about 60 images out of 200.
-"""
+"""PDF extraction (deterministic parser) and persistence in the rag schema."""
 
 from __future__ import annotations
 

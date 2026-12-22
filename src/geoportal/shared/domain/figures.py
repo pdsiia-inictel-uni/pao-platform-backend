@@ -1,19 +1,4 @@
-"""Verification of the figures written by a language model.
-
-That the model «only uses the data» is an INSTRUCTION, and a small model can
-disobey it without meaning to: rounding 63.63 to 64, writing «about 50 images»
-where there were 46, or dragging a digit along. None of that breaks anything
-visible: it produces a well written sentence with a wrong number.
-
-So it is checked. Every figure in the generated text is extracted and compared
-with the ones the source allows. It is deliberately STRICT: the cost of a false
-rejection is a drier sentence; the cost of a false acceptance, a false figure.
-
-Figures are read in the two supported notations: Spanish («77 288,57»), the one
-the reports are written in, and English («77,288.57»), the one an answer in
-English uses. An answer passes when one of the two readings only contains
-allowed figures.
-"""
+"""Verification of the figures written by a language model."""
 
 from __future__ import annotations
 
@@ -22,8 +7,6 @@ from decimal import Decimal, InvalidOperation
 
 SPANISH, ENGLISH = "es", "en"
 
-# The guards stop identifiers from being counted as figures
-# («parinari-z1-v4», «DJI_..._0164_V.JPG»).
 _GUARD_BEFORE, _GUARD_AFTER = r"(?<![A-Za-z0-9_])", r"(?![A-Za-z0-9_])"
 _NUMBER = {
     # «77 288,57», «1.355,86», «46», «-4,614531».
@@ -69,10 +52,7 @@ def numbers_in(text: str, notation: str = SPANISH) -> set[Decimal]:
 
 
 def foreign_figures(text: str, allowed: set[Decimal]) -> list[str]:
-    """Figures of the text that do not come from the source (empty if it is clean).
-
-    The text may be written in either notation; the most favourable reading wins.
-    """
+    """Figures of the text that do not come from the source (empty if it is clean)."""
     readings = [sorted(numbers_in(text, notation) - allowed) for notation in (SPANISH, ENGLISH)]
     best = min(readings, key=len)
     return [format(n, "f") for n in best]

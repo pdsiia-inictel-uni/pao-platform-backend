@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Path, UploadFile
+from fastapi import APIRouter, Depends, Path
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from geoportal.container import Services, services
-from geoportal.reports.domain.exceptions import FlightNotFound, ReportRejected
-from geoportal.reports.domain.model.value_objects import FLIGHT_CODE_PATTERN
+from geoportal.projects.interfaces.rest.access import Editor
+from geoportal.reports.domain.exceptions import FlightNotFound
 from geoportal.reports.infrastructure.rendering.pages import page_png
-from geoportal.reports.interfaces.rest.reports_controller import has_file, png_response
+from geoportal.reports.interfaces.rest.reports_controller import png_response
 from geoportal.shared.domain.value_objects import SLUG_PATTERN
 from geoportal.shared.interfaces.rest.localization import localized_json
 
@@ -26,20 +25,6 @@ PageNumber = Annotated[int, Path(ge=1, le=500)]
 @router.get("", summary="Flights of the project and the state of their report and index")
 def get_all(project_id: ProjectId, s: Services = Depends(services)):
     return localized_json(s.flights.flights(project_id))
-
-
-@router.post("/{flight_id}/report", status_code=202,
-             summary="Uploads or replaces the PDF of an existing flight")
-def upload_report(project_id: ProjectId, flight_id: FlightId,
-                  flightCode: str = Form(...), file: UploadFile = File(...),  # noqa: N803
-                  s: Services = Depends(services)):
-    if not re.match(FLIGHT_CODE_PATTERN, flightCode or ""):
-        raise ReportRejected("report.flight-code-invalid")
-    if not has_file(file):
-        raise ReportRejected("upload.no-file-received")
-    flight = s.flight_context.require(project_id, flight_id)
-    result = s.reports.upload_to_flight(project_id, flight, flightCode, file.file, file.filename)
-    return localized_json(result, status_code=202)
 
 
 @router.get("/{flight_id}/report/status",
@@ -65,11 +50,6 @@ def get_image_results(project_id: ProjectId, flight_id: FlightId, s: Services = 
     return JSONResponse(s.flights.geojson(project_id, flight_id), media_type="application/geo+json")
 
 
-@router.get("/{flight_id}/summary", summary="Figures of the summary and declared files")
-def get_flight_summary(project_id: ProjectId, flight_id: FlightId, s: Services = Depends(services)):
-    return localized_json(s.flights.summary(project_id, flight_id))
-
-
 @router.get("/{flight_id}/validation", summary="Consistency between report and orthophoto")
 def get_validation(project_id: ProjectId, flight_id: FlightId, s: Services = Depends(services)):
     return localized_json(s.flights.validation(project_id, flight_id))
@@ -77,7 +57,7 @@ def get_validation(project_id: ProjectId, flight_id: FlightId, s: Services = Dep
 
 @router.put("/{flight_id}/layers/{slug}", status_code=204,
             summary="Links a layer of the project to the flight")
-def link_layer(project_id: ProjectId, flight_id: FlightId,
+def link_layer(project_id: ProjectId, _: Editor, flight_id: FlightId,
                slug: Annotated[str, Path(pattern=SLUG_PATTERN)], s: Services = Depends(services)):
     s.flights.link_layer(project_id, flight_id, slug)
     return Response(status_code=204)

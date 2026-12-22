@@ -1,11 +1,4 @@
-"""PDF pages rendered as PNG (for the preview and the chat citations).
-
-Images are delivered instead of the embedded PDF because the frontend CSP
-forbids `frame-src` and `object-src`: a PDF viewer in an iframe would require
-opening it. An image from the same origin fits in `img-src 'self'` untouched.
-
-pypdfium2 already comes with pdfplumber. It is cached on disk next to the PDF.
-"""
+"""PDF pages rendered as PNG (for the preview and the chat citations)."""
 
 from __future__ import annotations
 

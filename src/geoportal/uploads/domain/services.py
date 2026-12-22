@@ -18,8 +18,7 @@ _PERU = (-81.5, -68.5, -18.6, 0.2)  # lon_min, lon_max, lat_min, lat_max
 
 @dataclass(frozen=True)
 class UploadPolicy:
-    """What is admitted and which warnings it deserves. Everything the user can
-    fix is rejected with a message that tells them how."""
+    """What is admitted and which warnings it deserves."""
 
     limits: UploadLimits
 

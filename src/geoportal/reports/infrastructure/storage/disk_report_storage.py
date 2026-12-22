@@ -1,15 +1,4 @@
-"""Report PDFs on disk: final, archived and waiting for confirmation.
-
-    {APP_REPORTS_DIRECTORY}/{project}/{uuid}.pdf                    current report
-    {APP_REPORTS_DIRECTORY}/{project}/{uuid}.{YYYYMMDD-HHMMSS}.pdf  replaced report
-    {APP_REPORTS_DIRECTORY}/_previews/{token}.pdf + .json           unconfirmed preview
-
-The folder is OUTSIDE the backend and the database stores the path relative to
-it, so it can be moved without the reports getting lost.
-
-None of these directories is served over HTTP directly: the pages of a preview
-are delivered RENDERED as PNG by an endpoint that checks the project and the token.
-"""
+"""Report PDFs on disk: final, archived and waiting for confirmation."""
 
 from __future__ import annotations
 
@@ -82,9 +71,7 @@ class DiskReportStorage:
         return StoredReport(target, sha, total)
 
     def relative(self, path: Path) -> str:
-        """Path stored in the database: relative to the reports directory
-        («4/uuid.pdf»). So the folder can move —to another disk, to another
-        server— without the registered reports getting lost."""
+        """Path stored in the database: relative to the reports directory («4/uuid.pdf»)."""
         return path.resolve().relative_to(self.directory).as_posix()
 
     def absolute(self, relative: str) -> Path:

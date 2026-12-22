@@ -21,8 +21,7 @@ class StoredFile:
 
 
 class UploadStorage(Protocol):
-    """TEMPORARY storage: the file only exists while the upload lasts. The
-    published layer lives only in GeoServer."""
+    """TEMPORARY storage: the file only exists while the upload lasts."""
 
     def save(self, slug: LayerSlug, content: BinaryIO, limit_bytes: int) -> StoredFile:
         """Copies while checking the signature and the REAL size."""
@@ -37,10 +36,7 @@ class GeoTiffInspector(Protocol):
 
 @dataclass
 class ConvertedRaster:
-    """Result of converting a KMZ: the package to publish and what is known of it.
-
-    `close()` deletes the temporary directory; it must always be called.
-    """
+    """Result of converting a KMZ: the package to publish and what is known of it."""
 
     file: Path
     metadata: GeoTiffMetadata

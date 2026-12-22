@@ -1,7 +1,4 @@
-"""Acceptance assertions against the real PDF.
-
-If something here fails, the parser is not ready to be connected to anything.
-"""
+"""Acceptance assertions against the real PDF."""
 
 from __future__ import annotations
 
@@ -13,9 +10,6 @@ import pytest
 from geoportal.reports.infrastructure.parser import WarningCode, template
 
 
-# --------------------------------------------------------------------------
-#  Template and general state
-# --------------------------------------------------------------------------
 def test_the_template_is_recognized(report):
     assert report.status == "READY"
     assert report.error_code is None
@@ -29,9 +23,6 @@ def test_keeps_the_raw_text_as_a_safety_net(report):
     assert "pro2c3e,s5a5d" in report.raw_text
 
 
-# --------------------------------------------------------------------------
-#  Flight
-# --------------------------------------------------------------------------
 def test_flight(report):
     f = report.flight
     assert f.flight_code == "parinari-z1-v4"
@@ -45,9 +36,6 @@ def test_generated_at(report):
     assert report.generated_at == datetime(2026, 5, 5, 23, 32, 32)
 
 
-# --------------------------------------------------------------------------
-#  Summary and global results
-# --------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "key, value",
     [
@@ -104,9 +92,6 @@ def test_the_18_expected_keys_are_present(report):
     assert len(report.summary_facts) == 18
 
 
-# --------------------------------------------------------------------------
-#  The corrupted field
-# --------------------------------------------------------------------------
 def test_the_corrupted_field_is_null_with_zero_confidence(report):
     f = report.fact("mean_coverage_pct")
     assert f is not None
@@ -130,9 +115,6 @@ def test_the_corrupted_field_produces_a_warning(report):
     assert warnings[0].message.code == "parser.fact-unreadable"
 
 
-# --------------------------------------------------------------------------
-#  Detail table
-# --------------------------------------------------------------------------
 def test_table_counts(report):
     assert len(report.image_results) == 200
     assert sum(1 for i in report.image_results if i.status == "OK") == 154
@@ -208,11 +190,7 @@ def test_row_199_failed(by_index):
 
 
 def test_no_failed_row_brings_zeros(report):
-    """The error this suite exists to prevent.
-
-    A 0 instead of NULL corrupts every area sum and every tree count, and does so
-    without any query looking wrong.
-    """
+    """The error this suite exists to prevent."""
     for r in (i for i in report.image_results if i.status == "FAILED"):
         assert r.coverage_pct is None, f"row {r.image_index}"
         assert r.area_m2 is None, f"row {r.image_index}"
@@ -248,9 +226,6 @@ def test_the_repeated_header_does_not_slip_in_as_a_row(report):
     )
 
 
-# --------------------------------------------------------------------------
-#  Assets
-# --------------------------------------------------------------------------
 def test_assets(report):
     assert {a.asset_type: a.filename for a in report.assets} == {
         "heatmap_visual": "heatmap_cobertura_visual.png",
@@ -260,14 +235,8 @@ def test_assets(report):
     }
 
 
-# --------------------------------------------------------------------------
-#  Cross consistency
-# --------------------------------------------------------------------------
 def test_the_fixture_is_internally_consistent(report):
-    """The summary and the table count the same, and the dates agree.
-
-    With this PDF the only legitimate warning is the corrupted field.
-    """
+    """The summary and the table count the same, and the dates agree."""
     unexpected = [w for w in report.warnings if w.code != WarningCode.UNREADABLE_FIELD]
     assert unexpected == [], f"unexpected warnings: {unexpected}"
     assert len(report.warnings) == 1

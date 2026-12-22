@@ -10,8 +10,7 @@ from geoportal.uploads.domain.repositories import UploadRepository
 
 
 class CatalogAndUploads:
-    """Implements `QueryableLayers`. The `upload-` prefix is reserved by a CHECK
-    in the database, so both namespaces never collide."""
+    """Implements QueryableLayers."""
 
     def __init__(self, catalog: RasterLayerRepository, uploads: UploadRepository) -> None:
         self._catalog = catalog

@@ -1,29 +1,4 @@
-"""Initial schema: catalog, projects, flights, uploads and the `rag` schema.
-
-Revision ID: 0001
-Revises:
-Create Date: 2026-10-13
-
-Naming: tables in plural snake_case, columns in snake_case.
-
-  · public: curated catalog (raster_layers, raster_layer_bands, plots),
-            projects, flights, uploads and upload_bands.
-  · rag:    the extracted report (reports, summary_facts, image_results,
-            report_assets), the semantic index (fragments, pgvector) and the
-            chat (chat_sessions, chat_messages).
-
-Every CHECK constraint is a domain invariant also enforced by the engine (NULL
-is not 0, no confidence means no value, the slug cannot alter a URL…). If a
-future change of the code violated one, the INSERT would fail instead of
-silently corrupting the data.
-
-WHY THE VECTOR DIMENSION IS FIXED
---------------------------------------------------------------------------
-An HNSW index needs a declared dimension. It is taken from the configuration
-(APP_RAG_DIMENSION, 768 for embeddinggemma). Switching to an embedding model of a
-different dimension requires a new migration and reindexing: mixing vectors of
-two models in one column would give meaningless distances.
-"""
+"""Initial schema: catalog, projects, flights, uploads and the rag schema."""
 
 from __future__ import annotations
 
@@ -44,9 +19,6 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
 
-    # ------------------------------------------------------------------------
-    #  Curated catalog
-    # ------------------------------------------------------------------------
     op.execute(f"""
         CREATE TABLE raster_layers (
             id            BIGSERIAL     PRIMARY KEY,
@@ -100,9 +72,6 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_plots_layer ON plots (raster_layer_id)")
     op.execute("CREATE INDEX ix_plots_geom ON plots USING GIST (geom)")
 
-    # ------------------------------------------------------------------------
-    #  Projects and flights
-    # ------------------------------------------------------------------------
     op.execute(f"""
         CREATE TABLE projects (
             id           BIGSERIAL     PRIMARY KEY,
@@ -132,9 +101,6 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_flights_project ON flights (project_id)")
     op.execute("CREATE INDEX ix_flights_date ON flights (project_id, captured_on DESC)")
 
-    # ------------------------------------------------------------------------
-    #  Uploaded layers
-    # ------------------------------------------------------------------------
     op.execute(f"""
         CREATE TABLE uploads (
             id            BIGSERIAL     PRIMARY KEY,
@@ -184,9 +150,6 @@ def upgrade() -> None:
         )""")
     op.execute("CREATE INDEX ix_upload_bands_upload ON upload_bands (upload_id)")
 
-    # ------------------------------------------------------------------------
-    #  rag schema: the extracted report
-    # ------------------------------------------------------------------------
     op.execute("CREATE SCHEMA IF NOT EXISTS rag")
 
     op.execute("""
@@ -289,9 +252,6 @@ def upgrade() -> None:
         )""")
     op.execute("CREATE INDEX ix_report_assets_report ON rag.report_assets (report_id)")
 
-    # ------------------------------------------------------------------------
-    #  rag schema: semantic index
-    # ------------------------------------------------------------------------
     op.execute(f"""
         CREATE TABLE rag.fragments (
             id           BIGSERIAL PRIMARY KEY,
@@ -316,9 +276,6 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_fragments_embedding ON rag.fragments "
                "USING hnsw (embedding vector_cosine_ops)")
 
-    # ------------------------------------------------------------------------
-    #  rag schema: chat
-    # ------------------------------------------------------------------------
     op.execute("""
         CREATE TABLE rag.chat_sessions (
             id          BIGSERIAL PRIMARY KEY,

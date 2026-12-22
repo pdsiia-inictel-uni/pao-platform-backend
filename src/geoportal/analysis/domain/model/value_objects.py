@@ -49,8 +49,7 @@ class RgbaColor:
 
     @staticmethod
     def from_bands(bands: list[BandValue]) -> RgbaColor | None:
-        """Only with R, G and B present and in 8 bits. A 16-bit image or an index
-        do NOT have a colour that can be shown as hex without making it up."""
+        """Only with R, G and B present and in 8 bits."""
         r, g, b = (find_band(bands, n) for n in (RED, GREEN, BLUE))
         a = find_band(bands, ALPHA)
         if r is None or g is None or b is None:

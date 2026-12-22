@@ -8,9 +8,7 @@ from dataclasses import dataclass
 
 from .exceptions import InvalidCoordinate, InvalidDomainValue
 
-#: Format of every public identity (layers, uploads, projects). It is the same
-#: rule the database enforces with a CHECK: no value accepted here can alter the
-#: structure of a URL or of an OGC request.
+# Format of every public identity (layers, uploads, projects).
 SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"
 _SLUG = re.compile(SLUG_PATTERN)
 _OGC_IDENTIFIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,62}$")
@@ -136,12 +134,7 @@ class LayerSlug:
 
 @dataclass(frozen=True)
 class LayerName:
-    """Qualified name in the map server (`workspace:layer`).
-
-    INTERNAL value: it comes from the catalog, never from the request. The
-    restricted pattern is the last barrier before embedding it in an outgoing
-    URL to GeoServer.
-    """
+    """Qualified name in the map server (workspace:layer)."""
 
     workspace: str
     layer: str

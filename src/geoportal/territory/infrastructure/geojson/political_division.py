@@ -1,8 +1,4 @@
-"""Political division of Peru from packaged GeoJSON (geoBoundaries).
-
-Without going to the internet: the boundaries travel with the application. They
-are loaded once, lazily, into an STRtree spatial index.
-"""
+"""Political division of Peru from packaged GeoJSON (geoBoundaries)."""
 
 from __future__ import annotations
 
@@ -42,24 +38,24 @@ class GeoJsonPoliticalDivision:
     """Implements `PoliticalDivision`."""
 
     def __init__(self) -> None:
-        self._levels: tuple[_Level, _Level, set[str]] | None = None
+        self._levels: tuple[_Level, _Level] | None = None
         self._lock = threading.Lock()
 
-    def _load(self) -> tuple[_Level, _Level, set[str]]:
+    def _load(self) -> tuple[_Level, _Level]:
         if self._levels is None:
             with self._lock:
                 if self._levels is None:
                     start = time.monotonic()
-                    names: set[str] = set()
-                    departments = self._index(DEPARTMENTS, names)
-                    provinces = self._index(PROVINCES, names)
-                    self._levels = (departments, provinces, names)
-                    log.info("Political division loaded: %d units in %d ms", len(names),
+                    departments = self._index(DEPARTMENTS)
+                    provinces = self._index(PROVINCES)
+                    self._levels = (departments, provinces)
+                    log.info("Political division loaded: %d units in %d ms",
+                             len(departments.names) + len(provinces.names),
                              (time.monotonic() - start) * 1000)
         return self._levels
 
     @staticmethod
-    def _index(path: Path, known: set[str]) -> _Level:
+    def _index(path: Path) -> _Level:
         with gzip.open(path, "rt", encoding="utf-8") as f:
             data = json.load(f)
         names, geometries = [], []
@@ -76,16 +72,12 @@ class GeoJsonPoliticalDivision:
                 geometry = geometry.buffer(0)
             names.append(name)
             geometries.append(geometry)
-            known.add(name)
         return _Level(names, geometries)
 
     def locate(self, extent: Extent) -> AdministrativeLocation:
-        departments, provinces, _ = self._load()
+        departments, provinces = self._load()
         area = _box(extent)
         return AdministrativeLocation(_covering(departments, area), _covering(provinces, area))
-
-    def known_names(self) -> set[str]:
-        return self._load()[2]
 
     def attribution(self) -> Message:
         return Message.of("territory.attribution")

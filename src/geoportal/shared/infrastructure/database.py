@@ -22,8 +22,6 @@ _pool: ConnectionPool | None = None
 
 
 def _configure(conn: Connection) -> None:
-    # The extension may not exist yet if the migrations have not been applied;
-    # then the vector column does not exist either and there is nothing to adapt.
     try:
         register_vector(conn)
     except Exception:  # noqa: BLE001
@@ -41,11 +39,13 @@ def open_pool() -> ConnectionPool:
             max_size=cfg.database_pool_max,
             kwargs={"row_factory": dict_row},
             configure=_configure,
+            # Each connection is checked before it is handed out.
+            check=ConnectionPool.check_connection,
+            max_idle=600,
+            max_lifetime=3600,
             open=True,
             timeout=10,
         )
-        # A service that cannot talk to its database must fail at startup, not
-        # stay up answering 500 to every request.
         _pool.wait(timeout=10)
     return _pool
 

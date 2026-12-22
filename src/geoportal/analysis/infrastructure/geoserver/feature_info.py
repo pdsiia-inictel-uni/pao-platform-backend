@@ -49,11 +49,7 @@ def extract_bands(body: str | None) -> list[BandValue]:
 
 
 class GeoServerFeatureInfo:
-    """Implements `PixelValues` with a GetFeatureInfo over a small window.
-
-    The window is sized with the layer resolution so the central pixel of the
-    map falls on the raster pixel the user clicked.
-    """
+    """Implements PixelValues with a GetFeatureInfo over a small window."""
 
     def __init__(self, client: httpx.Client, window_pixels: int, default_gsd_cm: float) -> None:
         self._client = client

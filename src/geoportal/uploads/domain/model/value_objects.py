@@ -16,8 +16,6 @@ from geoportal.uploads.domain.exceptions import UploadRejected
 
 
 class DataType(Enum):
-    # (bits, decimal, signed): the sign keeps INT16 and UINT16 apart, otherwise
-    # the Enum would turn one into an alias of the other.
     BYTE = (8, False, False)
     UINT16 = (16, False, False)
     INT16 = (16, False, True)
@@ -59,8 +57,7 @@ class Representation(Enum):
 
 
 class ProductType(Enum):
-    """What the layer represents. The user declares it: it is not deduced from
-    the file (an RGB GeoTIFF can be an orthomosaic or a satellite scene)."""
+    """What the layer represents."""
 
     ORTHOMOSAIC = "ORTHOMOSAIC"
     VEGETATION_INDEX = "VEGETATION_INDEX"
@@ -249,8 +246,6 @@ def _plain_number(value: float) -> str:
 
 @dataclass(frozen=True)
 class WorldFile:
-    """World file of an unrotated overlay: the origin is the CENTRE of the upper
-    left pixel, not its corner."""
 
     pixel_size_x: float
     row_rotation: float
@@ -276,13 +271,13 @@ class WorldFile:
 _DEFAULT_TITLE = "Uploaded orthophoto"
 
 
-def title_from_filename(original_name: str | None) -> str:
+def title_from_filename(original_name: str | None, default: str = _DEFAULT_TITLE) -> str:
     """Sanitized PRESENTATION text. Never used to build a path."""
     if not original_name or not original_name.strip():
-        return _DEFAULT_TITLE
+        return default
     base = re.split(r"[\\/]", original_name)[-1]
     if base.startswith("."):
-        return _DEFAULT_TITLE
+        return default
     dot = base.rfind(".")
     if dot > 0:
         base = base[:dot]
@@ -292,4 +287,4 @@ def title_from_filename(original_name: str | None) -> str:
     clean = re.sub(r"[._\-\s]+$", "", clean)
     if len(clean) > 120:
         clean = clean[:120].strip()
-    return clean or _DEFAULT_TITLE
+    return clean or default

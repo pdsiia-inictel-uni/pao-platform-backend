@@ -41,8 +41,6 @@ class RasterLayer:
         return self.extent.contains(point)
 
     def require_queryable(self) -> None:
-        """Defense in depth: even if the repository already filters, an
-        unpublished layer does not exist for the API."""
         if not self.is_published:
             raise LayerNotFound(self.slug.value)
 

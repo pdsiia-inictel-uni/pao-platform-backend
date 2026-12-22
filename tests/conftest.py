@@ -12,11 +12,7 @@ PARINARI_V4 = FIXTURES / "parinari-z1-v4.pdf"
 
 @pytest.fixture(scope="session")
 def report() -> ParsedReport:
-    """The real fixture, parsed ONCE for the whole session.
-
-    Opening the PDF costs ~1 s; doing it per test would turn the suite into
-    something nobody runs on save.
-    """
+    """The real fixture, parsed ONCE for the whole session."""
     return parse(PARINARI_V4)
 
 

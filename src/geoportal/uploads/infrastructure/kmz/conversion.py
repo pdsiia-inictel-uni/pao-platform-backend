@@ -1,15 +1,4 @@
-"""KMZ → WorldImage: safe decompression, KML reading and mosaic composition.
-
-A KMZ is a ZIP with XML inside, and so it can be three attacks at once:
-  · Zip Slip: an entry `../../something` that writes outside the directory.
-    → every path is resolved and required to stay inside the root.
-  · Decompression bomb: kilobytes that expand to gigabytes.
-    → cap on entries and cap on the bytes REALLY written (not the ones declared
-      by the entry, which are written by whoever created the file).
-  · XXE: a DOCTYPE with external entities in the KML.
-    → defusedxml, which rejects DTDs and entities.
-Besides, a remote `<href>` is rejected: the server downloads nothing (anti-SSRF).
-"""
+"""KMZ → WorldImage: safe decompression, KML reading and mosaic composition."""
 
 from __future__ import annotations
 
@@ -259,11 +248,7 @@ class Mosaic:
 
 
 class MosaicComposer:
-    """Joins the tiles of the finest level of detail into an RGBA canvas.
-
-    A super-overlay also brings lower resolution previews for Google Earth;
-    mixing them in would blur the mosaic, so they are discarded.
-    """
+    """Joins the tiles of the finest level of detail into an RGBA canvas."""
 
     def __init__(self, max_megapixels: int) -> None:
         self.max_megapixels = max_megapixels

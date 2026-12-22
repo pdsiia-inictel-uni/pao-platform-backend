@@ -9,11 +9,7 @@ from geoportal.shared.infrastructure.ollama import Ollama
 
 
 class OllamaEmbeddings:
-    """Implements `Embeddings` with embeddinggemma.
-
-    That model is trained with different task prefixes for the question and for
-    the document; using them improves retrieval noticeably.
-    """
+    """Implements Embeddings with embeddinggemma."""
 
     def __init__(self, ollama: Ollama, dimension: int) -> None:
         self._ollama = ollama

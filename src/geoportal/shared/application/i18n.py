@@ -1,9 +1,4 @@
-"""Port to write text in the caller's language.
-
-Application services that compose sentences (the project summary, the chat
-fallback, the confirmation notes) receive a `Translator` instead of hard-coded
-text. The implementation resolves the language of the current request.
-"""
+"""Port to write text in the caller's language."""
 
 from __future__ import annotations
 

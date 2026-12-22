@@ -1,20 +1,4 @@
-"""Commands of the semantic search: index a report and chat about its PDF.
-
-CHAT
---------------------------------------------------------------------------
-  1. The question becomes a vector and the fragments of the report OF THAT
-     FLIGHT closest to it are retrieved (pgvector, cosine distance).
-  2. If none is close enough, the answer is that the information is not in the
-     report, without calling the model.
-  3. The model writes ONLY with those fragments, citing them ([F1], [F2]…), and
-     the answer arrives token by token.
-  4. It is verified: every figure of the answer must be in the retrieved
-     fragments. If not, the wording is discarded and the passages of the report
-     are delivered as they are. The same if the model does not answer.
-
-The chat only exists over a confirmed, extracted and indexed PDF: the rule is
-enforced by the backend (409), not by the browser.
-"""
+"""Commands of the semantic search: index a report and chat about its PDF."""
 
 from __future__ import annotations
 
@@ -56,9 +40,7 @@ class ReportIndexer:
         self._wording = wording
 
     def __call__(self, report_id: int, flight_id: int, project_id: int) -> None:
-        """It does not propagate: it runs in the background. If it fails, the
-        report is left with the index FAILED and the chat explains why it is
-        not available."""
+        """It does not propagate: it runs in the background."""
         start = time.monotonic()
         try:
             self._source.mark_index(report_id, "INDEXING")
@@ -147,8 +129,6 @@ def extractive_answer(hits: list[Hit], reason: str, t: Translator) -> str:
 
 def _point(hits: list[Hit], answer: str) -> list[dict[str, Any]]:
     """Coordinate to take the map to the cited image (read from the DATA, not from the text)."""
-    # Only the images the answer CITES: flying to an image the model did not use
-    # would take the map to a place unrelated to the answer.
     for i in (int(n) for n in _REFERENCE.findall(answer)):
         if 1 <= i <= len(hits):
             h = hits[i - 1]
@@ -172,8 +152,6 @@ class ReportChatService:
         self._max_distance = max_distance
 
     def prepare(self, project_id: int, flight_id: int, session_id: int | None) -> tuple[int, str]:
-        """Everything that can fail BEFORE opening the stream (404, 409): so the
-        error arrives with the usual JSON contract and not as an SSE event."""
         status = self._require_available(project_id, flight_id)
         session = self._conversations.ensure_session(project_id, flight_id, session_id)
         return session, status["flightCode"]
@@ -188,8 +166,6 @@ class ReportChatService:
         history = self._conversations.history(session_id, 3)
         self._conversations.record(session_id, "user", question)
 
-        # A short follow-up question («and image 20?») is searched together with
-        # the previous one, which carries the topic.
         query = question
         if history and len(question) < 60:
             query = f"{history[-1][0]} {question}"

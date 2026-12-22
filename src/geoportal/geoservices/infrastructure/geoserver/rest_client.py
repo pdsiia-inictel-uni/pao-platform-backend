@@ -1,13 +1,4 @@
-"""GeoServer REST client: publish, withdraw and check health.
-
-Two different credentials, on purpose:
-  · the READ one (catalog and GetFeatureInfo), with short timeouts;
-  · the PUBLISH one, least privilege (it only writes in the uploads
-    workspace), with the long timeout that ingesting hundreds of MB needs.
-
-No client follows redirects (anti-SSRF): a 3xx response from GeoServer cannot
-turn this application into a proxy towards another URL.
-"""
+"""GeoServer REST client: publish, withdraw and check health."""
 
 from __future__ import annotations
 
@@ -46,9 +37,6 @@ class GeoServerRestPublisher:
             timeout=httpx.Timeout(publish_timeout, connect=connect_timeout),
             follow_redirects=False,
         )
-        # Only to delete the FILES of an already withdrawn layer: the resource API
-        # of the data directory requires administration, and the least privilege
-        # publishing account does not have it.
         self._admin = httpx.Client(
             auth=admin_credential,
             timeout=httpx.Timeout(publish_timeout, connect=connect_timeout),
@@ -78,10 +66,6 @@ class GeoServerRestPublisher:
         log.info("Layer %s published in GeoServer as %s", name.qualified, format.name)
 
     def _require_published_in(self, name: LayerName) -> None:
-        """The file PUT does NOT validate the workspace of the URL: if it does
-        not exist, GeoServer publishes in the default one and answers 2xx. So it
-        is checked afterwards and, if the layer is not where it was asked, it is
-        withdrawn."""
         url = self._path("workspaces", name.workspace, "coveragestores", name.layer + ".json")
         try:
             self._client.get(url).raise_for_status()
@@ -115,12 +99,7 @@ class GeoServerRestPublisher:
         self._delete_files(name)
 
     def _delete_files(self, name: LayerName) -> None:
-        """Deletes the layer folder in the GeoServer data directory.
-
-        `purge=all` does not always remove it —WorldImage layers, converted from
-        a KMZ, leave the image and its world file behind—, and a withdrawn layer
-        must not leave orphan files. That it no longer exists is not an error.
-        """
+        """Deletes the layer folder in the GeoServer data directory."""
         if self._admin is None:
             return
         url = self._url + "/rest/resource/" + "/".join(

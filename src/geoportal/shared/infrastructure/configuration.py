@@ -1,16 +1,11 @@
-"""Configuration from environment variables (`.env` file in development).
-
-Credentials have no default value: if they are missing, the process does not
-start. A failed deployment is better than a running service with an empty
-credential or pointing at the wrong database.
-"""
+"""Configuration from environment variables (.env file in development)."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MB = 1024 * 1024
@@ -27,7 +22,6 @@ class Settings(BaseSettings):
     app_geoserver_url: str
     app_geoserver_user: str
     app_geoserver_password: str
-    app_geoserver_workspace: str = "inictel"
     app_geoserver_pixel_window: int = 101
     app_geoserver_default_gsd_cm: float = 50.0
     app_geoserver_connect_timeout: float = 3.0
@@ -48,9 +42,12 @@ class Settings(BaseSettings):
     app_upload_max_concurrent: int = Field(default=2, ge=1)
     app_upload_publish_timeout: float = 300.0
 
-    # ---- Reports ------------------------------------------------------------
-    # No default value: the PDFs are kept OUTSIDE the backend, in the given
-    # folder (in production, a storage dedicated to reports).
+    # Vector layers (KML)
+    app_vector_max_size_mb: int = Field(default=25, ge=1)
+    app_vector_max_features: int = Field(default=20_000, ge=1)
+    app_vector_max_vertices: int = Field(default=1_000_000, ge=1)
+
+    # Reports
     app_reports_directory: Path
     app_reports_max_size_mb: int = Field(default=25, ge=1)
     app_reports_preview_minutes: int = Field(default=60, ge=1)
@@ -65,6 +62,17 @@ class Settings(BaseSettings):
     app_rag_dimension: int = 768
     app_rag_retrieved_fragments: int = Field(default=6, ge=1, le=30)
     app_rag_max_distance: float = Field(default=0.65, gt=0, le=2)
+
+    # Users and sessions
+    app_admin_email: str | None = None
+    app_admin_password: str | None = None
+    app_admin_first_names: str = "Administrador"
+    app_admin_last_names: str = "del geoportal"
+    app_session_hours: int = Field(default=12, ge=1, le=720)
+    # True in production (HTTPS): the cookie never travels over plain HTTP.
+    app_session_cookie_secure: bool = False
+    app_login_max_failures: int = Field(default=5, ge=1)
+    app_login_lockout_minutes: int = Field(default=15, ge=1)
 
     # ---- HTTP ---------------------------------------------------------------
     app_cors_allowed_origins: str = "http://localhost:4200"
@@ -95,10 +103,22 @@ class Settings(BaseSettings):
             raise ValueError("CORS does not accept wildcards: list the origins explicitly")
         return value
 
+    @model_validator(mode="after")
+    def _secure_cookie_over_https(self) -> Settings:
+        if self.served_over_https and not self.app_session_cookie_secure:
+            raise ValueError("the geoportal is served over HTTPS (APP_CORS_ALLOWED_ORIGINS): "
+                             "set APP_SESSION_COOKIE_SECURE=true")
+        return self
+
     # ---- Derived ------------------------------------------------------------
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.app_cors_allowed_origins.split(",") if o.strip()]
+
+    @property
+    def served_over_https(self) -> bool:
+        """True in production: the public origin of the geoportal is HTTPS."""
+        return any(o.startswith("https://") for o in self.cors_origins)
 
     @property
     def reports_directory(self) -> Path:
@@ -107,6 +127,10 @@ class Settings(BaseSettings):
     @property
     def max_upload_size(self) -> int:
         return self.app_upload_max_size_mb * MB
+
+    @property
+    def max_vector_size(self) -> int:
+        return self.app_vector_max_size_mb * MB
 
     @property
     def max_report_size(self) -> int:

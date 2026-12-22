@@ -1,16 +1,4 @@
-"""Command: validate, publish and register an uploaded layer.
-
-Order of things and why:
-  1. Per-IP occupation quota and declared size, before reading a byte.
-  2. Save to disk checking the signature and the REAL size.
-  3. Read the header (or convert the KMZ) and apply the policy.
-  4. Publish in GeoServer.
-  5. Register the row.
-  6. Delete the temporary copy: the layer stays ONLY in GeoServer.
-If something fails after step 2 it is COMPENSATED: whatever was published is
-withdrawn from GeoServer. Without that there would be published layers without a
-row —served to whoever guesses their name and impossible to withdraw from the API.
-"""
+"""Command: validate, publish and register an uploaded layer."""
 
 from __future__ import annotations
 

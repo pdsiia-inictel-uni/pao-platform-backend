@@ -1,10 +1,4 @@
-"""Cases of the detail table that the current fixture does not contain.
-
-The real PDF brings no `Pendiente` row, no `Usar = No` and no missing coordinate.
-Those branches exist in the schema, so they are tested here on hand built lines
-— not to inflate coverage, but because the second real PDF may bring them and we
-do not want to find out in production.
-"""
+"""Cases of the detail table that the current fixture does not contain."""
 
 from __future__ import annotations
 
@@ -89,8 +83,6 @@ def test_a_repeated_index_does_not_duplicate_the_row():
 
 
 def test_a_different_unit_is_not_stored_silently():
-    """If the issuer changed m² to hectares, the row must be rejected, not stored
-    with the number in the wrong field."""
     rows, warnings = extract("9 DJI_20251218091628_0010_V.JPG Sí OK 5,00 % 10,00 ha 2 -4,6, -74,4")
     assert rows == []
     assert [w.code for w in warnings] == [WarningCode.UNRECOGNIZED_ROW]

@@ -1,8 +1,4 @@
-"""Alembic environment. The only authority over the schema (`public` and `rag`).
-
-A modular monolith has a single process and, with it, a single migration
-history: two tools over the same database end up disagreeing about its version.
-"""
+"""Alembic environment."""
 
 from __future__ import annotations
 

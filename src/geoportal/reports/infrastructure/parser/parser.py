@@ -1,9 +1,4 @@
-"""Deterministic extractor of the «Reporte de resultados — Aguajales».
-
-No semantic search, no layout model, no table heuristics: the template is fixed,
-so it is read line by line and checked against an explicit definition
-(`template.py`). What does not fit is not guessed.
-"""
+"""Deterministic extractor of the «Reporte de resultados — Aguajales»."""
 
 from __future__ import annotations
 
@@ -33,8 +28,7 @@ from .numbers import parse_decimal, parse_gps, parse_integer
 
 log = logging.getLogger(__name__)
 
-# The PDF marks «could not be measured» with a dash. The three dash variants a
-# typesetter can emit are accepted, so a typographic change is not read as a value.
+# The PDF marks «could not be measured» with a dash.
 DASHES = {"-", "–", "—"}
 
 STATUSES = {"ok": ImageStatus.OK, "fallo": ImageStatus.FAILED, "pendiente": ImageStatus.PENDING}
@@ -49,9 +43,7 @@ _ROW = re.compile(
     re.IGNORECASE,
 )
 
-# The rest of the row, with measurements or with dashes. The units («%», «m²»)
-# are part of the pattern: if the issuer changed the unit, the row would no
-# longer fit and would be recorded as unrecognized instead of stored wrongly.
+# The rest of the row, with measurements or with dashes.
 _MEASUREMENTS = re.compile(
     r"^(?P<coverage>\S+)\s*%\s+"
     r"(?P<area>.+?)\s*m²\s+"
@@ -142,9 +134,6 @@ def parse(path: str | Path) -> ParsedReport:
     )
 
 
-# --------------------------------------------------------------------------
-#  Header and section 1
-# --------------------------------------------------------------------------
 def _generated_at(lines: list[str]) -> datetime | None:
     for line in lines:
         m = _GENERATED.match(line)
@@ -159,9 +148,7 @@ def _extract_flight(lines: list[str], collector: _Collector) -> Flight:
         collector.warn(WarningCode.MISSING_FACT, Message.of("parser.no-image-folder"))
         return Flight(None, None, None, None, None)
 
-    # The path comes with mixed separators (/ and \) depending on the field. Only
-    # the last segment matters; the rest is a path of the issuer's machine that
-    # means nothing here.
+    # The path comes with mixed separators (/ and \) depending on the field.
     folder = re.split(r"[\\/]", raw.strip())[-1]
 
     m = _FOLDER.match(folder)
@@ -197,12 +184,7 @@ def _value_after(lines: list[str], label: str) -> str | None:
     return None
 
 
-# --------------------------------------------------------------------------
-#  Sections 2, 3 and 4
-# --------------------------------------------------------------------------
 def _extract_facts(lines: list[str], collector: _Collector) -> list[SummaryFact]:
-    # From longest to shortest: «Área acumulada de aguajal» must win over a
-    # shorter label that were a prefix of it.
     fields = sorted(template.FIELDS, key=lambda f: len(f.pdf_label), reverse=True)
     raw_values: dict[str, str] = {}
     for line in lines:
@@ -215,8 +197,6 @@ def _extract_facts(lines: list[str], collector: _Collector) -> list[SummaryFact]
     for field in template.FIELDS:
         raw = raw_values.get(field.key)
         if raw is None:
-            # The template detection already guarantees the label exists, so
-            # getting here means label present and empty value.
             collector.warn(WarningCode.MISSING_FACT,
                            Message.of("parser.label-without-value", label=field.pdf_label),
                            fact_key=field.key)
@@ -235,13 +215,6 @@ def _fact(field: template.Field, raw: str, collector: _Collector) -> SummaryFact
 
     if value is None:
         # Confirmed case in the fixture: «pro2c3e,s5a5d %as» in mean coverage.
-        #
-        # The parser's job ends here. One COULD try to untangle the string —the
-        # letters spell «procesadas» and the digits «23,55%»—, but that is
-        # rebuilding a number by guesswork: nothing guarantees the digits were not
-        # altered too, and an invented value that looks right is the worst
-        # possible outcome. NULL is stored with confidence 0 and the original text
-        # is kept, so it can be reprocessed if the corruption is ever understood.
         collector.warn(WarningCode.UNREADABLE_FIELD,
                        Message.of("parser.fact-unreadable", label=field.pdf_label),
                        fact_key=field.key, raw_source_text=raw)
@@ -263,16 +236,12 @@ def _without_unit(raw: str, unit: str | None) -> str:
     return raw
 
 
-# --------------------------------------------------------------------------
-#  Section 5 — detail table
-# --------------------------------------------------------------------------
 def _extract_images(lines: list[str], collector: _Collector) -> list[ImageResult]:
     rows: list[ImageResult] = []
     seen: set[int] = set()
 
     for line in lines:
-        # The header is repeated on every page. It is dropped by exact equality,
-        # not by «looks like a header».
+        # The header is repeated on every page.
         if line == template.TABLE_HEADER:
             continue
 
@@ -318,9 +287,7 @@ def _row(m: re.Match[str], line: str, collector: _Collector) -> ImageResult | No
                                Message.of("parser.cell-unreadable", column=name, row=idx),
                                image_index=idx, raw_source_text=text)
     elif (ms := _NO_MEASUREMENTS.match(rest)) is not None:
-        # Row without measurements. The three fields stay None —NEVER 0—: the PDF
-        # says «could not be measured», and a 0 would corrupt every area sum and
-        # every tree count without anything looking wrong.
+        # Row without measurements.
         raw_gps = ms.group("gps").strip()
     else:
         collector.warn(WarningCode.UNRECOGNIZED_ROW, Message.of("parser.row-unrecognized"),
@@ -349,9 +316,6 @@ def _row(m: re.Match[str], line: str, collector: _Collector) -> ImageResult | No
     )
 
 
-# --------------------------------------------------------------------------
-#  Section 6
-# --------------------------------------------------------------------------
 def _extract_assets(lines: list[str], collector: _Collector) -> list[Asset]:
     try:
         start = lines.index(template.SECTION_TITLES[5])
@@ -361,8 +325,6 @@ def _extract_assets(lines: list[str], collector: _Collector) -> list[Asset]:
     tail = lines[start + 1:]
     assets: list[Asset] = []
     for label, asset_type in template.ASSETS:
-        # «KML» is a prefix of nothing, but «Heatmap visual» could clash with a
-        # future label; it is only searched in the tail of section 6.
         name = _value_after(tail, label)
         if not name:
             collector.warn(WarningCode.MISSING_FACT,
@@ -373,21 +335,13 @@ def _extract_assets(lines: list[str], collector: _Collector) -> list[Asset]:
     return assets
 
 
-# --------------------------------------------------------------------------
-#  Cross validations
-# --------------------------------------------------------------------------
 def _check_consistency(
     facts: list[SummaryFact],
     images: list[ImageResult],
     flight: Flight,
     collector: _Collector,
 ) -> None:
-    """The summary and the detail table must count the same.
-
-    If they do not match, one of the two sources was misread. Neither is
-    corrected: the discrepancy is recorded and both are kept, because silently
-    choosing which one to believe is exactly what makes the error undetectable.
-    """
+    """The summary and the detail table must count the same."""
     by_key = {f.fact_key: f for f in facts}
 
     def declared(key: str) -> int | None:

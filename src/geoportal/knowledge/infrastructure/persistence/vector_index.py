@@ -10,8 +10,7 @@ from geoportal.shared.infrastructure.database import Connections
 
 
 def _vector(values: list[float]) -> str:
-    """pgvector literal. It is passed as text and cast with ::vector, without
-    depending on the type adapter being registered in the connection."""
+    """pgvector literal."""
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
@@ -39,8 +38,6 @@ class PgVectorIndex:
                   _vector(v)) for f, v in zip(fragments, vectors)])
 
     def search(self, flight_id: int, vector: list[float], k: int) -> list[Hit]:
-        """Always filtered by flight: no search can return fragments of another
-        report, nor of another project."""
         with self._connection() as conn:
             rows = conn.execute(
                 """

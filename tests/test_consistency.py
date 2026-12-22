@@ -1,8 +1,4 @@
-"""Cross validations of the ingestion and behaviour with an unknown template.
-
-They are exercised on synthetic PDFs generated in memory: without them there
-would be no way to test the failure path until a really broken PDF arrived.
-"""
+"""Cross validations of the ingestion and behaviour with an unknown template."""
 
 from __future__ import annotations
 
@@ -13,12 +9,7 @@ from geoportal.reports.infrastructure.parser import ErrorCode, WarningCode, pars
 
 
 def _one_page_pdf(lines: list[str]) -> bytes:
-    """Minimal valid PDF with one line of text per entry.
-
-    Written by hand instead of bringing reportlab: a test dependency that only
-    serves to build a toy PDF does not pay for itself. It uses Helvetica with
-    WinAnsiEncoding, enough for the subset of characters these tests need.
-    """
+    """Minimal valid PDF with one line of text per entry."""
     content = ["BT /F1 9 Tf 12 TL 40 800 Td"]
     for line in lines:
         escaped = line.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
@@ -65,11 +56,7 @@ def _base_lines(
     rows: list[str] | None = None,
     folder_date: str = "202512180846",
 ) -> list[str]:
-    """A complete and well formed report, of which each test breaks one thing.
-
-    The synthetic PDF uses WinAnsi (cp1252), which covers «á», «í» and «²»: enough
-    to reproduce the real labels and units of the template.
-    """
+    """A complete and well formed report, of which each test breaks one thing."""
     values = {
         "total_images": total,
         "processed_images_ok": ok,
@@ -145,9 +132,6 @@ def test_warns_if_the_folder_date_does_not_match_the_files(tmp_path):
     assert warnings[0].detail["found"] == ["20251218"]
 
 
-# --------------------------------------------------------------------------
-#  Unknown template: FAIL, do not extract halfway
-# --------------------------------------------------------------------------
 def test_unknown_template_extracts_nothing(tmp_path):
     lines = [line for line in _base_lines() if line != template.SECTION_TITLES[3]]
     r = _parse(lines, tmp_path)
@@ -155,8 +139,6 @@ def test_unknown_template_extracts_nothing(tmp_path):
     assert r.status == "FAILED"
     assert r.error_code == ErrorCode.UNKNOWN_TEMPLATE
     assert "missing sections" in r.error_message
-    # No partial extraction: silent incomplete data is worse than no data,
-    # because the chat would answer with full confidence about gaps.
     assert r.summary_facts == []
     assert r.image_results == []
     assert r.assets == []

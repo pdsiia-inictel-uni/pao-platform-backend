@@ -1,14 +1,4 @@
-"""GeoTIFF inspector: it reads the HEADER (IFD and GeoKeys), never the pixels.
-
-It replaces GeoTools/GDAL without native dependencies of its own: only pyproj to
-resolve the EPSG code and reproject the envelope. Reading only the header is not
-a limitation but a defense: an 80 KB file can DECLARE 40,000 compressed
-megapixels; here the declaration is read and the policy rejects it before anyone
-tries to decompress it. GeoServer is the one that draws the pixels.
-
-It supports classic TIFF (42) and BigTIFF (43), in both byte orders, with
-georeferencing through ModelTiepoint + ModelPixelScale or ModelTransformation.
-"""
+"""GeoTIFF inspector: it reads the HEADER (IFD and GeoKeys), never the pixels."""
 
 from __future__ import annotations
 
@@ -49,8 +39,7 @@ _TYPES = {1: ("B", 1), 2: ("s", 1), 3: ("H", 2), 4: ("I", 4), 5: ("II", 8), 6: (
           7: ("B", 1), 8: ("h", 2), 9: ("i", 4), 10: ("ii", 8), 11: ("f", 4), 12: ("d", 8),
           16: ("Q", 8), 17: ("q", 8), 18: ("Q", 8)}
 
-#: Cap of values read per tag. A hostile file can declare a count of billions;
-#: no memory is reserved for that here.
+# Cap of values read per tag.
 _MAX_VALUES = 200_000
 _METRES_PER_DEGREE = 111_320.0
 
@@ -148,13 +137,7 @@ def _data_type(bits: int, sample_format: int) -> DataType:
 
 
 def _user_defined_utm_epsg(keys: dict[int, object]) -> int | None:
-    """A «user defined» CRS that is really UTM over WGS84.
-
-    Some photogrammetry programs write the loose parameters instead of the code.
-    GeoTools identified them with an exhaustive search; here the case that
-    matters in Peru (UTM WGS84) is recognized and the rest is declared not
-    resolvable.
-    """
+    """A «user defined» CRS that is really UTM over WGS84."""
     if keys.get(_PROJECTION_TRANSFORM) != 1:  # Transverse Mercator
         return None
     if keys.get(_GEOGRAPHIC) not in (4326, None) and keys.get(_DATUM) not in (6326, None):
@@ -208,8 +191,6 @@ def _native_corners(ifd: _Ifd, width: int, height: int, pixel_is_point: bool):
         def to_model(i: float, j: float) -> tuple[float, float]:
             return x0 + (i + shift - i0) * sx, y0 - (j + shift - j0) * sy
 
-    # Densified edges: a reprojected UTM envelope is not a rectangle in degrees,
-    # and with only four corners it would fall short on the sides.
     steps = 20
     points = []
     for k in range(steps + 1):
@@ -274,8 +255,6 @@ class GeoTiffHeaderInspector:
         sample_format = int((t.get(_SAMPLE_FORMAT) or (1,))[0])
         palette = (t.get(_PHOTOMETRIC) or (None,))[0] == 3
         if palette:
-            # An image with a palette is RENDERED in colour: GeoServer exposes its
-            # indexes as a single band, and that is how the policy treats it.
             samples = 1
         names = band_names(samples, palette)
         data_type = _data_type(bits, sample_format)

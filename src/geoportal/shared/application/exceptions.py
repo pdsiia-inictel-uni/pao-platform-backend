@@ -1,9 +1,4 @@
-"""Failures of external services. They are translated to 503 with a generic message.
-
-The detail (internal URL, the service response) stays in the log: in a public API
-without authentication, a talkative error is a map of the infrastructure for
-whoever probes it (OWASP A05).
-"""
+"""Failures of external services."""
 
 from __future__ import annotations
 

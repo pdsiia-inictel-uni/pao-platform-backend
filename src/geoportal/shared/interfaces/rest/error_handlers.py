@@ -1,8 +1,4 @@
-"""Translation of exceptions into HTTP responses.
-
-Criterion: 4xx messages are useful for whoever misuses the API and are delivered
-in their language; 5xx messages are generic and the detail stays in the log.
-"""
+"""Translation of exceptions into HTTP responses."""
 
 from __future__ import annotations
 
@@ -16,11 +12,13 @@ from geoportal.shared.application.exceptions import ServiceUnavailable
 from geoportal.shared.domain.exceptions import (
     Conflict,
     DomainError,
+    Forbidden,
     InvalidDomainValue,
     InvalidRequest,
     QuotaExceeded,
     RejectedInput,
     ResourceNotFound,
+    Unauthenticated,
 )
 from geoportal.shared.domain.messages import Message
 from geoportal.shared.infrastructure.i18n import translate
@@ -30,7 +28,8 @@ from .responses import error_response
 
 log = logging.getLogger(__name__)
 
-_HTTP_MESSAGES = {404: "error.not-found", 405: "error.method-not-allowed",
+_HTTP_MESSAGES = {401: "auth.required", 403: "auth.forbidden", 404: "error.not-found",
+                  405: "error.method-not-allowed",
                   413: "error.file-too-large"}
 
 
@@ -58,6 +57,14 @@ def register(app: FastAPI) -> None:
     @app.exception_handler(InvalidRequest)
     async def _invalid(_: Request, exc: DomainError):
         return error_response(400, message_of(exc))
+
+    @app.exception_handler(Unauthenticated)
+    async def _unauthenticated(_: Request, exc: Unauthenticated):
+        return error_response(401, message_of(exc))
+
+    @app.exception_handler(Forbidden)
+    async def _forbidden(_: Request, exc: Forbidden):
+        return error_response(403, message_of(exc))
 
     @app.exception_handler(ResourceNotFound)
     async def _not_found(_: Request, exc: ResourceNotFound):

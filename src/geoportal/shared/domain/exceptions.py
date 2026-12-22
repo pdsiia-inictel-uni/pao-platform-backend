@@ -1,10 +1,4 @@
-"""Root of the domain exceptions.
-
-Every exception carries a message CODE and its parameters instead of a sentence:
-the interfaces layer translates it to the caller's language (i18n). It also lets
-the interfaces layer map business failures to HTTP status codes without knowing
-each concrete exception, and keeps the domain free from framework hierarchies.
-"""
+"""Root of the domain exceptions."""
 
 from __future__ import annotations
 
@@ -31,12 +25,7 @@ class ResourceNotFound(DomainError):
 
 
 class LayerNotFound(ResourceNotFound):
-    """There is no published layer with that identifier.
-
-    It does not tell «does not exist» apart from «exists but is not published»:
-    revealing it would allow enumerating the private catalog from an API without
-    authentication.
-    """
+    """There is no published layer with that identifier."""
 
     def __init__(self, slug: str) -> None:
         super().__init__("layer.not-found", slug=slug)
@@ -47,9 +36,7 @@ class Conflict(DomainError):
 
 
 class RejectedInput(DomainError):
-    """HTTP 422: the user's file is not usable. The message is delivered as is,
-    because it describes their file —never the infrastructure— and without it
-    they would not know what to fix."""
+    """HTTP 422: the user's file is not usable."""
 
 
 class InvalidRequest(DomainError):
@@ -58,3 +45,11 @@ class InvalidRequest(DomainError):
 
 class QuotaExceeded(DomainError):
     """HTTP 429."""
+
+
+class Unauthenticated(DomainError):
+    """HTTP 401: the operation needs a signed-in publisher or administrator."""
+
+
+class Forbidden(DomainError):
+    """HTTP 403: the user is known but this operation is not theirs to do."""

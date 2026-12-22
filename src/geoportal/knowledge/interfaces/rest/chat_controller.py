@@ -1,9 +1,4 @@
-"""Chat about the PDF of a flight, over Server-Sent Events.
-
-Events: `session` · `sources` · `token` · `result` · `done` · `error`.
-The text that arrives through `token` is provisional; the authoritative one is in
-`result`, which also says whether it passed the figure verification.
-"""
+"""Chat about the PDF of a flight, over Server-Sent Events."""
 
 from __future__ import annotations
 
@@ -50,6 +45,4 @@ def chat(project_id: Annotated[int, Path(ge=1)], flight_id: Annotated[int, Path(
             yield _event("error", {"message": translate("chat.error.interrupted", language)})
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={
-        # Without this, an intermediate proxy buffers the response and the
-        # token by token effect disappears.
         "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

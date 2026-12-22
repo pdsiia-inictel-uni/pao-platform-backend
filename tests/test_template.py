@@ -1,16 +1,9 @@
-"""Template detection.
-
-Since the issuer is a third party, a deviation is not a rare case to tolerate: it
-is the signal that their software was updated. These tests check that the signal
-is produced and that NOTHING is extracted from an unknown document.
-"""
+"""Template detection."""
 
 from __future__ import annotations
 
 from geoportal.reports.infrastructure.parser import template
 
-# A minimal document that IS the known template: every title, the exact header
-# and the 18 labels.
 BASE = [
     "Reporte de resultados — Aguajales",
     "Generado: 2026-05-05 23:32:32",
@@ -35,8 +28,6 @@ def test_recognizes_the_known_template():
 
 
 def test_the_fingerprint_is_stable_between_documents_of_the_same_issuer():
-    """Two different flights share template_version: the fingerprint is of the
-    STRUCTURE, not of the values."""
     other = [line.replace(" 1", " 999").replace("parinari-z1-v4", "parinari-z2-v7")
              for line in BASE]
     assert template.detect(other).template_version == template.detect(BASE).template_version
@@ -58,9 +49,6 @@ def test_rejects_if_the_sections_are_out_of_order():
 
 
 def test_rejects_a_new_column_in_the_table():
-    """The most dangerous case: if the issuer adds a column and it is not
-    detected, every value would be stored in the neighbouring field without
-    anything failing."""
     with_column = [template.TABLE_HEADER + " Confianza" if line == template.TABLE_HEADER else line
                    for line in BASE]
     v = template.detect(with_column)

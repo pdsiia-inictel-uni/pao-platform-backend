@@ -18,8 +18,7 @@ _RANDOM_LENGTH = 26
 
 
 def new_upload_slug() -> LayerSlug:
-    """Capability URL: «upload-» + 26 characters from a cryptographic generator
-    (~134 bits). Not guessable ⇒ effectively private without sessions."""
+    """Capability URL: «upload-» + 26 characters from a cryptographic generator (~134 bits)."""
     return LayerSlug(UPLOAD_PREFIX + "".join(secrets.choice(_ALPHABET) for _ in range(_RANDOM_LENGTH)))
 
 

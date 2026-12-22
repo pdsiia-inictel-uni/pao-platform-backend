@@ -1,10 +1,4 @@
-"""A message for the user, not yet written in any language.
-
-Warnings, notes and findings travel through the domain and the application as
-`Message` (a code and its parameters). The interfaces layer writes them in the
-language of the request. A parameter can itself be a `Message` (for instance,
-the name of a product type inside a sentence).
-"""
+"""A message for the user, not yet written in any language."""
 
 from __future__ import annotations
 

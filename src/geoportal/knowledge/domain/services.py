@@ -1,31 +1,4 @@
-"""Cutting of the report into fragments retrievable by semantic search.
-
-WHICH FRAGMENTS AND WHY
---------------------------------------------------------------------------
-Cutting only the text of the pages would give fragments with the detail table
-split in half and figures without their label. So, besides the pages,
-STRUCTURED fragments are written from what the deterministic parser already
-extracted, each with its full context inside:
-
-  · FLIGHT   — which flight the report is about, when, and where the images come from.
-  · SUMMARY  — one per section (processing, results, parameters) and one per
-               fact, with its label and unit. An unreadable fact is said to be
-               unreadable: the fragment states it and keeps the original text.
-  · SUMMARY  — statistics of the detail table computed by the system and
-               labelled as such, one per question (which images failed, which
-               have the most trees…): a semantic search cannot sort 200 rows,
-               but it can find the fragment that already sorted them.
-  · IMAGE    — one per row of the table: «how many trees are in image 15?».
-  · FILES    — the geospatial files declared by section 6.
-  · PAGE     — the literal text of each page, in overlapping chunks and WITHOUT
-               the table rows (they are already in IMAGE): it covers anything the
-               structured extraction does not collect.
-
-The wording comes from the message catalogs, in the language of the report
-(the PDFs are written in Spanish), so the fragments read like the document the
-question is about. It is pure domain: it receives data already read and returns
-text. It knows nothing about PDFs, databases or models.
-"""
+"""Cutting of the report into fragments retrievable by semantic search."""
 
 from __future__ import annotations
 
@@ -83,8 +56,6 @@ def _image(r: ImageRow, flight: str, w: Wording) -> str:
 
 
 def _statistics(images: list[ImageRow], flight: str, w: Wording) -> list[tuple[str, str]]:
-    """One question per fragment: a fragment that answers many questions stays
-    at middle distance from all of them and wins no search."""
     if not images:
         return []
     computed = w("fragment.computed", flight=flight)
@@ -129,12 +100,7 @@ def _statistics(images: list[ImageRow], flight: str, w: Wording) -> list[tuple[s
 
 
 def strip_table_rows(text: str, files: set[str]) -> str:
-    """Removes the rows of the detail table from the text of the page.
-
-    Each row already has its IMAGE fragment, with its figures labelled. Leaving
-    them also in the page text produces chunks of 15 rows of numbers without
-    labels that look like any numeric question, win the search and confuse the model.
-    """
+    """Removes the rows of the detail table from the text of the page."""
     if not files:
         return text
     return "\n".join(line for line in text.splitlines()

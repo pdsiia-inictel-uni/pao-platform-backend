@@ -1,8 +1,4 @@
-"""Ollama client: generation (streaming or not) and embeddings.
-
-A single client for both local models: `gemma4:e2b` writes and `embeddinggemma`
-turns text into vectors for the semantic search.
-"""
+"""Ollama client: generation (streaming or not) and embeddings."""
 
 from __future__ import annotations
 
@@ -39,8 +35,6 @@ class Ollama:
             "model": self.model,
             "messages": messages,
             "stream": stream,
-            # Writing from given data does not need to reason out loud: it would
-            # be seconds of latency and text the user would see first.
             "think": False,
             # Low temperature: it is not a creative task.
             "options": {"temperature": temperature, "num_predict": max_tokens},
@@ -59,8 +53,7 @@ class Ollama:
 
     def stream_chat(self, messages: list[dict[str, str]], *, temperature: float = 0.2,
                     max_tokens: int = 600) -> Iterator[str]:
-        """Yields the pieces as they arrive. Raises `ModelUnavailable` if Ollama
-        does not answer: the caller decides the fallback answer."""
+        """Yields the pieces as they arrive."""
         try:
             with httpx.stream("POST", f"{self.url}/api/chat",
                               json=self._body(messages, temperature, max_tokens, True),

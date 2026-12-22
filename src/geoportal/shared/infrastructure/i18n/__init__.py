@@ -1,15 +1,4 @@
-"""Internationalization: message catalogs and the language of the current request.
-
-The catalogs follow the layout of a Spring `MessageSource`: `messages.properties`
-holds the default language (English) and `messages_es.properties` the Spanish
-translation. A message without translation falls back to English, and an unknown
-code to the code itself, so a missing entry is visible but never breaks a
-response.
-
-The language comes from the `Accept-Language` header (see `LanguageMiddleware`)
-and is kept in a context variable, so it reaches the worker threads that serve
-each request without being passed around by hand.
-"""
+"""Internationalization: message catalogs and the language of the current request."""
 
 from __future__ import annotations
 
@@ -94,8 +83,6 @@ def translate(code: str, language: str | None = None, **params: Any) -> str:
 
 
 def join_items(items: list[str], language: str | None = None) -> str:
-    """«A, B and C» in English; «A, B y C» in Spanish, where «y» becomes «e»
-    before an /i/ sound (Ica, Iquitos, Hipólito…)."""
     language = language or current_language()
     if not items:
         return ""

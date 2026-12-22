@@ -1,11 +1,4 @@
-"""Indexes again the already extracted reports (semantic search).
-
-Needed after changing the fragment cutting or the embedding model (if the
-dimension changes, a migration for the column must be created first).
-
-    .venv\\Scripts\\python.exe scripts\\reindex.py          # every READY report
-    .venv\\Scripts\\python.exe scripts\\reindex.py 3 7      # only those reports (internal id)
-"""
+"""Indexes again the already extracted reports (semantic search)."""
 
 from __future__ import annotations
 

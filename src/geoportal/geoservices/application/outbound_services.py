@@ -26,8 +26,7 @@ class PublishFormat(Enum):
 
 class LayerPublisher(Protocol):
     def publish(self, name: LayerName, file: Path, format: PublishFormat) -> None:
-        """Publishes and CHECKS that it ended up in the requested workspace; if
-        not, withdraws it and raises."""
+        ...
 
     def unpublish(self, name: LayerName) -> None:
         """Withdraws the layer. A layer that no longer exists is not an error."""

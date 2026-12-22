@@ -1,19 +1,4 @@
-"""Does the parser generalize, or is it fitted to the only PDF we have seen?
-
-There is no second real PDF of another flight: only `reporte_resultados.pdf`
-exists. This suite is as close as one can get without it, and it is worth knowing
-where it falls short.
-
-What it DOES prove: that nothing is tied to the fixture. Another flight, another
-zone, another date, another number of rows (317 instead of 200), other values,
-and corrupted fields in different places. If the parser had memorized something
-of the original document —a count, an order, a position— this uncovers it.
-
-What it CANNOT prove: that the issuing software does not vary something we did
-not think of imitating. Only a real PDF closes that risk, and until then the
-template detection is the net that contains it: on any deviation, it fails
-instead of extracting halfway.
-"""
+"""Does the parser generalize, or is it fitted to the only PDF we have seen?"""
 
 from __future__ import annotations
 
@@ -84,9 +69,6 @@ def other_flight(tmp_path_factory):
     total_area = Decimal(0)
     max_trees = (0, -1)
 
-    # The indexes JUMP with respect to the file number, as in the original (there
-    # index 1 was file _0003_). If the parser deduced the index from the name
-    # instead of reading the column, this would uncover it.
     file_number = 7
     for index in range(317):
         file_number += rng.choice([1, 1, 1, 2, 3])
@@ -142,9 +124,6 @@ def other_flight(tmp_path_factory):
 
 # --------------------------------------------------------------------------
 def test_the_template_is_recognized_and_its_fingerprint_is_the_same(other_flight):
-    """The fingerprint is of the STRUCTURE, not of the values: two flights of the
-    same issuer must share `template_version`. If it depended on the content,
-    every flight would look like a new template and the alarm would always fire."""
     r = other_flight["report"]
     assert r.status == "READY", r.error_message
     assert r.template_version is not None
@@ -170,8 +149,7 @@ def test_reads_317_rows_and_not_200(other_flight):
 
 
 def test_drops_the_eight_repeated_headers(other_flight):
-    """This document repeats the header every 40 rows: eight times, not six. If
-    dropping it depended on the page count of the fixture, rows would be left over."""
+    """This document repeats the header every 40 rows: eight times, not six."""
     indexes = [i.image_index for i in other_flight["report"].image_results]
     assert indexes == list(range(317))
 
@@ -185,8 +163,6 @@ def test_indexes_are_not_derived_from_the_file_name(other_flight):
 
 
 def test_the_areas_add_up_to_what_section_3_declares(other_flight):
-    """The same cross check that matches to the cent in the real fixture, on
-    completely different figures."""
     r = other_flight["report"]
     added = sum(i.area_m2 for i in r.image_results if i.area_m2 is not None)
     assert added == other_flight["area"]
@@ -203,11 +179,7 @@ def test_the_tree_maximum_is_the_one_of_this_flight(other_flight):
 
 
 def test_a_corrupted_field_IN_ANOTHER_PLACE_is_also_detected(other_flight):
-    """In the fixture the broken field is «mean coverage». Here it is the GSD.
-
-    It proves the treatment of the unreadable value is general and not a patch
-    for the concrete case that appeared first.
-    """
+    """In the fixture the broken field is «mean coverage»."""
     r = other_flight["report"]
 
     gsd = r.fact("gsd_cm_px")
@@ -239,7 +211,5 @@ def test_the_assets_are_the_ones_of_this_report(other_flight):
 
 
 def test_the_only_warning_is_the_corrupted_field(other_flight):
-    """The declared counts match the counted ones and the dates agree, so no
-    invented inconsistency must appear."""
     codes = [w.code for w in other_flight["report"].warnings]
     assert codes == [WarningCode.UNREADABLE_FIELD]

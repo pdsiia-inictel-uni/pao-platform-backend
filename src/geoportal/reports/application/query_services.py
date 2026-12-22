@@ -1,12 +1,7 @@
-"""Queries of the reports context: flights, report status, validation, layers
-and the project summary."""
 
 from __future__ import annotations
 
 import logging
-import re
-import threading
-import unicodedata
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -17,18 +12,17 @@ from geoportal.reports.application.outbound_services import (
     ProjectLayer,
     ProjectRasters,
     ReportExtractor,
-    SummaryWriter,
 )
 from geoportal.reports.domain.exceptions import ChatUnavailable, FlightNotFound
 from geoportal.reports.domain.model.value_objects import FlightReference
 from geoportal.reports.domain.services import chat_unavailable_reason, compare_with_layers
-from geoportal.shared.application.exceptions import ServiceUnavailable
 from geoportal.shared.application.i18n import Translator
 from geoportal.shared.domain.messages import Message
 from geoportal.shared.domain.value_objects import Extent
 from geoportal.territory.domain.model.value_objects import AdministrativeLocation
 from geoportal.territory.domain.repositories import PoliticalDivision
 from geoportal.uploads.domain.model.value_objects import DataType, ProductType
+from geoportal.vectors.application.query_services import VectorLayerQueryService
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +33,6 @@ def facts_with_labels(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def warnings_as_messages(warnings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Stored warnings (`{code, message: {code, params}, detail}`) with their message
-    ready to be written in the language of the request."""
     result = []
     for w in warnings or []:
         message = w.get("message")
@@ -51,12 +43,7 @@ def warnings_as_messages(warnings: list[dict[str, Any]] | None) -> list[dict[str
 
 
 class FlightContext:
-    """Checks in the database that the flight belongs to the project.
-
-    Without this, asking for flight 7 with project 42 would return data of
-    project 3. With it, it returns 404: a foreign flight and a non-existing one
-    are indistinguishable from the outside.
-    """
+    """Checks in the database that the flight belongs to the project."""
 
     def __init__(self, projects: ProjectQueryService, flights: ProjectFlights) -> None:
         self._projects = projects
@@ -97,17 +84,6 @@ class FlightQueryService:
     def geojson(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
         return self._extractor.geojson(flight.id)
-
-    def summary(self, project_id: int, flight_id: int) -> dict[str, Any]:
-        flight = self._context.require(project_id, flight_id)
-        facts = self._extractor.facts(flight.id)
-        if not facts:
-            raise FlightNotFound("flight.no-report", flight=flight.code)
-        return {"flightId": flight.id, "flightCode": flight.code,
-                "facts": facts_with_labels(facts),
-                "assets": [{"assetType": k, "filename": v}
-                           for k, v in self._extractor.assets(flight.id).items()],
-                "bbox": self._extractor.bounding_box(flight.id)}
 
     def validation(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
@@ -158,19 +134,8 @@ class FlightQueryService:
         return result
 
 
-# ---------------------------------------------------------------------------
-#  Project summary
-# ---------------------------------------------------------------------------
-_MAX_CACHED = 200
-_MODEL_WAIT = 30.0
 _MIN_SIDE = 1e-5
-_MIN_PLACE_LENGTH = 4
-_DISTRICT = re.compile(r"\b(?:distritos?|districts?)\b")
-
-
-def _without_accents(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFD", text)
-                   if unicodedata.category(c) != "Mn").lower()
+_KML = "KML"
 
 
 @dataclass(frozen=True)
@@ -191,29 +156,21 @@ class _Area:
 
 
 class ProjectSummaryQueryService:
-    """Answers «what is this?» also for a project WITHOUT a report: without
-    extracted data there is nothing to chat about, but the layers do tell where
-    the flight was. The card comes from the database at once; the prose is
-    written by the model separately, verified and, if it does not pass, the
-    deterministic text of the system is delivered instead."""
 
     def __init__(self, projects: ProjectQueryService, rasters: ProjectRasters,
-                 extractor: ReportExtractor, division: PoliticalDivision,
-                 writer: SummaryWriter, t: Translator) -> None:
+                 vectors: VectorLayerQueryService, extractor: ReportExtractor,
+                 division: PoliticalDivision, t: Translator) -> None:
         self._projects = projects
         self._rasters = rasters
+        self._vectors = vectors
         self._extractor = extractor
         self._division = division
-        self._writer = writer
         self._t = t
-        self._narratives: dict[tuple[str, str], dict[str, Any]] = {}
-        # A single summary at a time in the model: on CPU, two simultaneous
-        # writings take as long as two in a row, but they block the chat.
-        self._model = threading.Semaphore(1)
 
     def summary(self, project_id: int) -> dict[str, Any]:
         project = self._projects.require(project_id)
         layers = self._rasters.layers_of_project(project_id)
+        vectors = self._vectors.of_project(project_id)
         envelope = self._rasters.envelope_of_project(project_id)
         try:
             flights = self._extractor.flights(project_id)
@@ -226,6 +183,13 @@ class ProjectSummaryQueryService:
             e = envelope
             area = _Area(e.min_lon, e.min_lat, e.max_lon, e.max_lat, e.center_lon, e.center_lat,
                          "LAYERS")
+        elif vectors:
+            # Without rasters, the KML features say where the flight was.
+            b = [v.bounds for v in vectors]
+            area = _Area(min(x.min_lon for x in b), min(x.min_lat for x in b),
+                         max(x.max_lon for x in b), max(x.max_lat for x in b),
+                         (min(x.min_lon for x in b) + max(x.max_lon for x in b)) / 2,
+                         (min(x.min_lat for x in b) + max(x.max_lat for x in b)) / 2, "LAYERS")
         elif flights:
             for f in flights:
                 if f.get("reportStatus") == "READY":
@@ -245,19 +209,23 @@ class ProjectSummaryQueryService:
                         "attribution": self._division.attribution()}
 
         by_type = self._count_by_type(layers)
+        if vectors:
+            by_type.append({"type": _KML, "label": self._t("summary.kml.label"),
+                            "count": len(vectors)})
+        published = len(layers) + len(vectors)
         area_ha = (Decimal(repr(envelope.area_ha)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                    if envelope else None)
         resolutions = [layer.gsd_cm for layer in layers if layer.gsd_cm is not None]
         resolution = min(resolutions) if resolutions else None
         statuses = [f.get("reportStatus") for f in (flights or [])]
         chat = self._chat_state(flights)
-        text = self._write(project.name, len(layers), by_type, location, area, area_ha,
+        text = self._write(project.name, published, by_type, location, area, area_ha,
                            resolution, chat)
         return {
             "projectId": project_id, "name": project.name, "location": location,
             "extent": None if area is None else {"minLon": area.min_lon, "minLat": area.min_lat,
                                                  "maxLon": area.max_lon, "maxLat": area.max_lat},
-            "areaHa": area_ha, "layers": len(layers), "layersByType": by_type,
+            "areaHa": area_ha, "layers": published, "layersByType": by_type,
             "resolutionCm": resolution, "flights": len(flights or []),
             "readyReports": statuses.count("READY"),
             "processingReports": statuses.count("PENDING") + statuses.count("PROCESSING"),
@@ -288,9 +256,13 @@ class ProjectSummaryQueryService:
         return result
 
     def _breakdown(self, by_type: list[dict[str, Any]]) -> str:
-        return self._t.join([
-            f"{t['count']} {self._t(ProductType[t['type']].name_for(t['count']).code)}"
-            for t in by_type])
+        return self._t.join([f"{t['count']} {self._type_name(t['type'], t['count'])}"
+                             for t in by_type])
+
+    def _type_name(self, type_: str, count: int) -> str:
+        if type_ == _KML:
+            return self._t(f"summary.kml.{'one' if count == 1 else 'other'}")
+        return self._t(ProductType[type_].name_for(count).code)
 
     def _chat_state(self, flights: list[dict[str, Any]] | None) -> dict[str, Any]:
         t = self._t
@@ -338,77 +310,3 @@ class ProjectSummaryQueryService:
                     text += t("summary.resolution", resolution=t.number(resolution))
                 text += "."
         return text + " " + chat["message"]
-
-    # --- narrative --------------------------------------------------------------
-    def narrative(self, project_id: int) -> dict[str, Any]:
-        summary = self.summary(project_id)
-        key = (self._t.language, summary["text"])
-        if key in self._narratives:
-            return self._narratives[key]
-        if not self._model.acquire(timeout=_MODEL_WAIT):
-            return self._from_system(summary, Message.of("narrative.reason.model-busy"))
-        try:
-            if key in self._narratives:
-                return self._narratives[key]
-            written = self._writer.write(self._facts(summary), summary["text"], self._t.language)
-            if not written.from_model or not written.verified:
-                return self._from_system(summary, written.reason)
-            foreign = self.foreign_place(written.text, summary)
-            if foreign:
-                log.info("The narrative of project %s names «%s», which is not in its data",
-                         project_id, foreign)
-                return self._from_system(summary, Message.of("narrative.reason.foreign-place"))
-            narrative = {"text": written.text, "author": "MODEL", "verified": True, "reason": None}
-            if len(self._narratives) >= _MAX_CACHED:
-                self._narratives.clear()
-            self._narratives[key] = narrative
-            return narrative
-        except ServiceUnavailable as exc:
-            log.warning("The narrative of project %s could not be written: %s", project_id, exc)
-            return self._from_system(summary, Message.of("narrative.reason.model-unavailable"))
-        finally:
-            self._model.release()
-
-    @staticmethod
-    def _from_system(summary: dict[str, Any], reason: Message | str | None) -> dict[str, Any]:
-        if isinstance(reason, str):
-            reason = Message.of(reason)
-        return {"text": summary["text"], "author": "SYSTEM", "verified": True, "reason": reason}
-
-    def _facts(self, s: dict[str, Any]) -> dict[str, Any]:
-        t = self._t
-        loc = s["location"]
-        return {
-            "project": s["name"],
-            "layers": s["layers"],
-            "layer_types": self._breakdown(s["layersByType"]) if s["layersByType"]
-            else t("summary.facts.none"),
-            "location": loc["description"] if loc and loc["description"]
-            else t("summary.facts.unknown"),
-            "area_ha": t.number(s["areaHa"]) if s["areaHa"] is not None
-            else t("summary.facts.not-applicable"),
-            "finest_resolution_cm_per_pixel": (t.number(s["resolutionCm"])
-                                               if s["resolutionCm"] is not None
-                                               else t("summary.facts.not-applicable")),
-            "flights_with_processed_report": s["readyReports"],
-            "chat": t("summary.facts.available") if s["chat"]["available"]
-            else t("summary.facts.unavailable"),
-            "chat_state": s["chat"]["message"],
-        }
-
-    def foreign_place(self, text: str, summary: dict[str, Any]) -> str | None:
-        """A place of Peru named by the model that is NOT in the data."""
-        normal = _without_accents(text)
-        project_name = _without_accents(summary["name"])
-        allowed: set[str] = set()
-        if summary["location"]:
-            allowed |= {_without_accents(n) for n in summary["location"]["departments"]}
-            allowed |= {_without_accents(n) for n in summary["location"]["provinces"]}
-        for place in self._division.known_names():
-            candidate = _without_accents(place)
-            if (len(candidate) < _MIN_PLACE_LENGTH or candidate in allowed
-                    or candidate in project_name):
-                continue
-            if re.search(r"(?<![^\W\d_])" + re.escape(candidate) + r"(?![^\W\d_])", normal):
-                return place
-        return "district" if _DISTRICT.search(normal) else None

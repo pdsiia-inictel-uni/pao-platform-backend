@@ -1,19 +1,22 @@
-"""Project: the user's working folder.
-
-It groups everything about one area —flights, reports and layers—. It is the
-only unit the user names and chooses; the flight sits below it and is deduced
-from the PDF itself. Every project is independent: no query crosses into another.
-"""
+"""Project: the user's working folder."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 
 from geoportal.shared.domain.exceptions import InvalidDomainValue
 
 MAX_NAME_LENGTH = 120
 MAX_DESCRIPTION_LENGTH = 2000
+
+
+class ProjectStatus(str, Enum):
+    #: Seen only by its owner and the administrator, while it is being prepared.
+    DRAFT = "DRAFT"
+    #: Seen by everyone, read only.
+    PUBLISHED = "PUBLISHED"
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,14 @@ class Project:
     name: str
     description: str | None
     created_at: datetime | None
+    owner_id: str | None = None
+    owner_name: str | None = None
+    status: ProjectStatus = ProjectStatus.DRAFT
+    published_at: datetime | None = None
+
+    @property
+    def published(self) -> bool:
+        return self.status is ProjectStatus.PUBLISHED
 
     @staticmethod
     def new(name: str | None, description: str | None) -> Project:
@@ -45,3 +56,4 @@ class ProjectWithSummary:
     flights: int
     with_report: int
     layers: int
+    vector_layers: int = 0
