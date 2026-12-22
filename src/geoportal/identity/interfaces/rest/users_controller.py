@@ -42,8 +42,8 @@ def reset_password(user_id: UserId, s: Services = Depends(services)):
 
 
 @router.delete("/{user_id}", summary="Deletes a publisher and ALL their projects",
-               description="Irreversible: each project is deleted completely (layers in "
-                           "GeoServer, flight reports, chat). The body must repeat the "
+               description="Irreversible: each project is deleted completely (KML "
+                           "layers, flight reports, chat). The body must repeat the "
                            "publisher's email.")
 def delete(user_id: UserId, resource: DeletionResource, s: Services = Depends(services)):
     return localized_json(s.user_administration.delete_publisher(user_id, resource.confirmEmail))

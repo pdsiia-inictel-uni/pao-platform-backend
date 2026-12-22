@@ -16,19 +16,8 @@ class InvalidDomainValue(DomainError):
     """A value does not satisfy the invariants of its Value Object. HTTP 400."""
 
 
-class InvalidCoordinate(InvalidDomainValue):
-    """A Coordinate cannot be represented in its Reference System."""
-
-
 class ResourceNotFound(DomainError):
     """HTTP 404. The message never tells «does not exist» apart from «is not yours»."""
-
-
-class LayerNotFound(ResourceNotFound):
-    """There is no published layer with that identifier."""
-
-    def __init__(self, slug: str) -> None:
-        super().__init__("layer.not-found", slug=slug)
 
 
 class Conflict(DomainError):

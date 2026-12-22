@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,14 +41,17 @@ class FlightContext:
 
 class FlightQueryService:
     def __init__(self, projects: ProjectQueryService, context: FlightContext,
-                 reports: ReportRepository) -> None:
+                 reports: ReportRepository,
+                 index_progress: Callable[[int], int | None]) -> None:
         self._projects = projects
         self._context = context
         self._reports = reports
+        self._index_progress = index_progress
 
     def flights(self, project_id: int) -> list[dict[str, Any]]:
         self._projects.require(project_id)
-        return self._reports.flights(project_id)
+        return [{**f, "indexProgress": self._index_progress(f["flightId"])}
+                for f in self._reports.flights(project_id)]
 
     def status(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
@@ -55,10 +59,12 @@ class FlightQueryService:
         base = {"flightId": flight.id, "flightCode": flight.code}
         if row is None:
             # A flight without a report is a legitimate state («no report»), not an error.
-            return {**base, "reportId": None, "indexStatus": None, "chatAvailable": False,
+            return {**base, "reportId": None, "indexStatus": None, "indexProgress": None,
+                    "chatAvailable": False,
                     "chatReason": chat_unavailable_reason(None, has_report=False)}
         reason = chat_unavailable_reason(row["indexStatus"], has_report=True)
-        return {**base, **row, "chatAvailable": reason is None, "chatReason": reason}
+        return {**base, **row, "indexProgress": self._index_progress(flight.id),
+                "chatAvailable": reason is None, "chatReason": reason}
 
     def geojson(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
@@ -89,7 +95,7 @@ class _Area:
         mx = max(self.max_lon - self.min_lon, _MIN_SIDE) / 2
         my = max(self.max_lat - self.min_lat, _MIN_SIDE) / 2
         cx, cy = (self.min_lon + self.max_lon) / 2, (self.min_lat + self.max_lat) / 2
-        return Extent.in_wgs84(cx - mx, cy - my, cx + mx, cy + my)
+        return Extent(cx - mx, cy - my, cx + mx, cy + my)
 
 
 class ProjectSummaryQueryService:

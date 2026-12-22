@@ -8,19 +8,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 
-import httpx
-
-from geoportal.analysis.application.query_services import PixelQueryService
-from geoportal.analysis.domain.services import (
-    NoDataPixelPolicy,
-    PixelSampleAssembler,
-    UtmConverter,
-)
-from geoportal.analysis.infrastructure.acl.queryable_layers import CatalogLayers
-from geoportal.analysis.infrastructure.geoserver.feature_info import GeoServerFeatureInfo
-from geoportal.catalog.application.query_services import RasterLayerQueryService
-from geoportal.catalog.infrastructure.persistence.repositories import SqlRasterLayerRepository
-from geoportal.geoservices.infrastructure.geoserver.rest_client import read_client
 from geoportal.identity.application.command_services import (
     AdministratorBootstrap,
     AuthenticationService,
@@ -37,6 +24,7 @@ from geoportal.identity.infrastructure.security.passwords import (
 )
 from geoportal.knowledge.application.command_services import (
     REPORT_LANGUAGE,
+    IndexingProgress,
     ReportChatService,
     ReportIndexer,
 )
@@ -106,8 +94,6 @@ class ThreadedBackgroundTasks:
 @dataclass
 class Services:
     settings: Settings
-    raster_layers: RasterLayerQueryService
-    pixels: PixelQueryService
     project_queries: ProjectQueryService
     project_commands: ProjectCommandService
     delete_project: DeleteProjectCommandService
@@ -123,7 +109,6 @@ class Services:
     administrator: AdministratorBootstrap
     indexer: ReportIndexer
     ollama: Ollama
-    geoserver_reader: httpx.Client
     tasks: ThreadedBackgroundTasks
 
 
@@ -132,22 +117,18 @@ def build(cfg: Settings | None = None) -> Services:
     t = RequestTranslator()
 
     # --- shared infrastructure ------------------------------------------------------
-    geoserver_reader = read_client(cfg.app_geoserver_url, cfg.app_geoserver_user,
-                                   cfg.app_geoserver_password, cfg.app_geoserver_connect_timeout,
-                                   cfg.app_geoserver_read_timeout)
     ollama = Ollama(cfg.app_ollama_url, cfg.app_ollama_model, cfg.app_ollama_embedding_model,
                     cfg.app_ollama_chat_timeout)
     tasks = ThreadedBackgroundTasks()
 
     # --- repositories -----------------------------------------------------------------
-    raster_layers = SqlRasterLayerRepository(connection)
     projects = SqlProjectRepository(connection)
     flights = SqlProjectFlights(connection)
 
     # projects and reports
     project_queries = ProjectQueryService(projects, current_viewer)
 
-    # --- vector layers (KML): PostGIS only, never GeoServer -----------------------------
+    # --- vector layers (KML): stored in PostGIS ----------------------------------------
     vectors = SqlVectorLayerRepository(connection)
     vector_commands = VectorLayerCommandService(
         project_queries, vectors, SafeKmlReader(),
@@ -161,12 +142,14 @@ def build(cfg: Settings | None = None) -> Services:
     # --- semantic search ----------------------------------------------------------------
     index = PgVectorIndex(connection)
     embeddings = OllamaEmbeddings(ollama, cfg.app_rag_dimension)
+    progress = IndexingProgress()
     indexer = ReportIndexer(SqlReportSource(connection), embeddings, index,
-                            RequestTranslator(REPORT_LANGUAGE))
+                            RequestTranslator(REPORT_LANGUAGE), progress)
 
     reports = ReportCommandService(project_queries, TelepalmaReportReader(), report_repository,
                                    flights, tasks, indexer, cfg.max_report_size, vector_layers)
-    flight_queries = FlightQueryService(project_queries, context, report_repository)
+    flight_queries = FlightQueryService(project_queries, context, report_repository,
+                                        progress.percent)
     chat = ReportChatService(embeddings, index, OllamaAnswerWriter(ollama),
                              SqlConversations(connection), flight_queries.require_chat_available,
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
@@ -184,12 +167,6 @@ def build(cfg: Settings | None = None) -> Services:
 
     return Services(
         settings=cfg,
-        raster_layers=RasterLayerQueryService(raster_layers),
-        pixels=PixelQueryService(
-            CatalogLayers(raster_layers),
-            GeoServerFeatureInfo(geoserver_reader, cfg.app_geoserver_pixel_window,
-                                 cfg.app_geoserver_default_gsd_cm),
-            PixelSampleAssembler(NoDataPixelPolicy(), UtmConverter()), now),
         project_queries=project_queries,
         project_commands=ProjectCommandService(projects, project_queries),
         delete_project=delete_project,
@@ -209,7 +186,6 @@ def build(cfg: Settings | None = None) -> Services:
         administrator=AdministratorBootstrap(users, hasher, projects.adopt_orphans),
         indexer=indexer,
         ollama=ollama,
-        geoserver_reader=geoserver_reader,
         tasks=tasks,
     )
 

@@ -11,9 +11,5 @@ class ServiceUnavailable(Exception):
         self.detail = detail
 
 
-class MapServerUnavailable(ServiceUnavailable):
-    public_message_code = "error.map-server-unavailable"
-
-
 class ModelUnavailable(ServiceUnavailable):
     public_message_code = "error.model-unavailable"

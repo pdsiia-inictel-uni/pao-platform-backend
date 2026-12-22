@@ -17,15 +17,6 @@ class Settings(BaseSettings):
     database_url: str
     database_pool_max: int = Field(default=10, ge=1)
 
-    # ---- GeoServer ----------------------------------------------------------
-    app_geoserver_url: str
-    app_geoserver_user: str
-    app_geoserver_password: str
-    app_geoserver_pixel_window: int = 101
-    app_geoserver_default_gsd_cm: float = 50.0
-    app_geoserver_connect_timeout: float = 3.0
-    app_geoserver_read_timeout: float = 8.0
-
     # ---- Uploaded layers ----------------------------------------------------
     app_upload_max_per_source: int = Field(default=50, ge=1)
     app_upload_max_concurrent: int = Field(default=2, ge=1)
@@ -70,14 +61,7 @@ class Settings(BaseSettings):
     app_rate_limit_upload_period: float = 600.0
     app_docs_enabled: bool = True
 
-    @field_validator("app_geoserver_pixel_window")
-    @classmethod
-    def _odd(cls, value: int) -> int:
-        if value <= 0 or value % 2 == 0:
-            raise ValueError("the sampling window must be odd so that the central pixel exists")
-        return value
-
-    @field_validator("app_geoserver_url", "app_ollama_url")
+    @field_validator("app_ollama_url")
     @classmethod
     def _no_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")

@@ -6,8 +6,6 @@ from decimal import Decimal
 
 import pytest
 
-from geoportal.analysis.domain.model.value_objects import BandValue, RgbaColor
-from geoportal.analysis.domain.services import NoDataPixelPolicy, UtmConverter
 from geoportal.projects.domain.model.aggregates import Project
 from geoportal.projects.domain.services import slug_from
 from geoportal.reports.domain.services import (
@@ -15,7 +13,7 @@ from geoportal.reports.domain.services import (
     chat_unavailable_reason,
     sanitized_filename,
 )
-from geoportal.shared.domain.exceptions import InvalidCoordinate, InvalidDomainValue
+from geoportal.shared.domain.exceptions import InvalidDomainValue
 from geoportal.shared.domain.figures import (
     ENGLISH,
     foreign_figures,
@@ -23,7 +21,7 @@ from geoportal.shared.domain.figures import (
     numbers_in,
     vague_phrases,
 )
-from geoportal.shared.domain.value_objects import Coordinate, Extent, LayerName, LayerSlug
+from geoportal.shared.domain.value_objects import Extent, LayerSlug
 from geoportal.vectors.domain.exceptions import VectorRejected
 from geoportal.vectors.domain.model.value_objects import title_from_filename
 from geoportal.vectors.domain.services import VectorPolicy
@@ -31,26 +29,14 @@ from geoportal.vectors.domain.services import VectorPolicy
 
 # --- shared ------------------------------------------------------------------------------
 class TestValueObjects:
-    def test_wgs84_coordinate_checks_ranges(self):
-        assert Coordinate.wgs84(-74.49, -4.61).latitude == -4.61
-        with pytest.raises(InvalidCoordinate):
-            Coordinate.wgs84(181, 0)
-        with pytest.raises(InvalidCoordinate):
-            Coordinate.wgs84(0, -91)
-
     def test_degenerate_extent_is_rejected(self):
         with pytest.raises(InvalidDomainValue):
-            Extent.in_wgs84(1, 1, 1, 2)
+            Extent(1, 1, 1, 2)
 
     @pytest.mark.parametrize("slug", ["ab", "-abc", "abc-", "ABC", "a_b", "a/b", "a" * 65, ""])
     def test_slug_rejects_what_could_alter_a_url(self, slug):
         with pytest.raises(InvalidDomainValue):
             LayerSlug(slug)
-
-    def test_layer_name_rejects_ogc_injection(self):
-        with pytest.raises(InvalidDomainValue):
-            LayerName("uploads", "x&REQUEST=GetMap")
-        assert LayerName("uploads", "layer-1").qualified == "uploads:layer-1"
 
 
 class TestFigures:
@@ -120,34 +106,6 @@ class TestAcceptedFiles:
         assert title_from_filename(None) == "KML layer"
 
 
-# --- analysis ----------------------------------------------------------------------------
-class TestAnalysis:
-    @pytest.mark.parametrize("lon,lat", [(-74.492009, -4.611699), (-77.03, -12.05),
-                                         (-69.2, -12.6), (-80.6, -3.5)])
-    def test_utm_matches_proj(self, lon, lat):
-        from pyproj import Transformer
-        utm = UtmConverter().convert(Coordinate.wgs84(lon, lat))
-        easting, northing = Transformer.from_crs(4326, utm.crs.epsg_code,
-                                                 always_xy=True).transform(lon, lat)
-        assert utm.easting == pytest.approx(easting, abs=0.5)
-        assert utm.northing == pytest.approx(northing, abs=0.5)
-
-    def test_utm_zone_of_parinari(self):
-        assert UtmConverter().convert(Coordinate.wgs84(-74.49, -4.61)).designation == "18S"
-
-    def test_no_data_by_zero_alpha_and_sentinels(self):
-        policy = NoDataPixelPolicy()
-        assert policy.is_no_data([])
-        assert policy.is_no_data([BandValue("RED_BAND", 0), BandValue("ALPHA_BAND", 0)])
-        assert policy.is_no_data([BandValue("GRAY_INDEX", -3.4e38)])
-        assert not policy.is_no_data([BandValue("RED_BAND", 0), BandValue("ALPHA_BAND", 255)])
-
-    def test_colour_only_in_eight_bits(self):
-        bands = [BandValue("RED_BAND", 30), BandValue("GREEN_BAND", 120), BandValue("BLUE_BAND", 40)]
-        assert RgbaColor.from_bands(bands).hex == "#1E7828"
-        assert RgbaColor.from_bands([BandValue("RED_BAND", 3000), *bands[1:]]) is None
-
-
 # --- reports -----------------------------------------------------------------------------
 class TestReports:
     def test_chat_only_with_an_indexed_report(self):
@@ -170,7 +128,7 @@ def test_real_political_division_locates_parinari():
     from geoportal.territory.infrastructure.geojson.political_division import (
         GeoJsonPoliticalDivision,
     )
-    found = GeoJsonPoliticalDivision().locate(Extent.in_wgs84(-74.494, -4.616, -74.491, -4.611))
+    found = GeoJsonPoliticalDivision().locate(Extent(-74.494, -4.616, -74.491, -4.611))
     assert found.departments == ["Loreto"] and found.provinces == ["Loreto"]
 
 

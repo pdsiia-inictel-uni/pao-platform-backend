@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 from geoportal.knowledge.application.command_services import (
     ReportChatService,
@@ -108,3 +109,39 @@ def test_a_down_model_delivers_the_passages():
 def test_the_numbers_of_the_coordinates_are_allowed():
     allowed = allowed_figures("¿dónde está la imagen 15?", "es", [IMAGE])
     assert {Decimal("-4.614287"), Decimal("-74.491552"), Decimal(15), Decimal(3)} <= allowed
+
+
+# --- progress of the indexing --------------------------------------------------------------
+class TestIndexingProgress:
+    @staticmethod
+    def _index(monkeypatch, of_documents):
+        from geoportal.knowledge.application import command_services as module
+
+        marks: list[str] = []
+        progress = module.IndexingProgress()
+        monkeypatch.setattr(module, "build_fragments", lambda *_: list(range(40)))
+        source = SimpleNamespace(load=lambda _: None,
+                                 mark_index=lambda _, status, *a, **k: marks.append(status))
+        module.ReportIndexer(
+            source, SimpleNamespace(of_documents=lambda batch: of_documents(progress, batch)),
+            SimpleNamespace(replace=lambda *_: None), None, progress)(1, 7, 3)
+        return marks, progress
+
+    def test_it_advances_and_is_forgotten_at_the_end(self, monkeypatch):
+        seen = []
+
+        def of_documents(progress, batch):
+            seen.append(progress.percent(7))
+            return [[0.0]] * len(batch)
+
+        marks, progress = self._index(monkeypatch, of_documents)
+        assert marks == ["INDEXING", "READY"]
+        assert seen == [0, 80]
+        assert progress.percent(7) is None
+
+    def test_a_failure_does_not_leave_it_hanging(self, monkeypatch):
+        def of_documents(*_):
+            raise RuntimeError("model down")
+
+        marks, progress = self._index(monkeypatch, of_documents)
+        assert marks == ["INDEXING", "FAILED"] and progress.percent(7) is None

@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pyproj>=3.6", "import-linter>=2.1"]
+dev = ["pytest>=8.0", "import-linter>=2.1"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -52,8 +52,6 @@ name = "The domain does not depend on frameworks or infrastructure"
 type = "forbidden"
 source_modules = [
     "geoportal.shared.domain",
-    "geoportal.catalog.domain",
-    "geoportal.analysis.domain",
     "geoportal.projects.domain",
     "geoportal.reports.domain",
     "geoportal.territory.domain",
@@ -61,31 +59,26 @@ source_modules = [
     "geoportal.vectors.domain",
     "geoportal.identity.domain",
 ]
-forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "argon2"]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "argon2"]
 
 [[tool.importlinter.contracts]]
 name = "The application layer does not depend on frameworks"
 type = "forbidden"
 source_modules = [
     "geoportal.shared.application",
-    "geoportal.catalog.application",
-    "geoportal.analysis.application",
     "geoportal.projects.application",
     "geoportal.reports.application",
     "geoportal.knowledge.application",
     "geoportal.vectors.application",
     "geoportal.identity.application",
 ]
-forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "rasterio", "argon2"]
+forbidden_modules = ["fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "argon2"]
 
 [[tool.importlinter.contracts]]
 name = "Layers of each bounded context: interfaces > infrastructure > application > domain"
 type = "layers"
 containers = [
     "geoportal.shared",
-    "geoportal.catalog",
-    "geoportal.analysis",
-    "geoportal.geoservices",
     "geoportal.projects",
     "geoportal.reports",
     "geoportal.territory",

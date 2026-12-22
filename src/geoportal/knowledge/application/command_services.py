@@ -31,10 +31,28 @@ _BATCH = 32
 REPORT_LANGUAGE = SPANISH
 
 
+class IndexingProgress:
+    """How far each running indexing is, by flight. In memory: it only matters while it runs."""
+
+    def __init__(self) -> None:
+        self._percent: dict[int, int] = {}
+
+    def update(self, flight_id: int, done: int, total: int) -> None:
+        # 100 is said by the READY state, once the fragments are stored.
+        self._percent[flight_id] = min(99, done * 100 // max(total, 1))
+
+    def finish(self, flight_id: int) -> None:
+        self._percent.pop(flight_id, None)
+
+    def percent(self, flight_id: int) -> int | None:
+        return self._percent.get(flight_id)
+
+
 class ReportIndexer:
     def __init__(self, source: ReportSource, embeddings: Embeddings, index: VectorIndex,
-                 wording: Wording) -> None:
+                 wording: Wording, progress: IndexingProgress) -> None:
         self._source = source
+        self._progress = progress
         self._embeddings = embeddings
         self._index = index
         self._wording = wording
@@ -47,7 +65,9 @@ class ReportIndexer:
             fragments = build_fragments(self._source.load(report_id), self._wording)
             vectors: list[list[float]] = []
             for i in range(0, len(fragments), _BATCH):
+                self._progress.update(flight_id, i, len(fragments))
                 vectors += self._embeddings.of_documents(fragments[i:i + _BATCH])
+            self._progress.update(flight_id, len(fragments), len(fragments))
             self._index.replace(report_id, flight_id, project_id, fragments, vectors)
             self._source.mark_index(report_id, "READY", fragments=len(fragments))
             log.info("Report %s indexed: %d fragments in %.1f s", report_id, len(fragments),
@@ -58,6 +78,8 @@ class ReportIndexer:
                 self._source.mark_index(report_id, "FAILED", f"{type(exc).__name__}: {exc}"[:1000])
             except Exception:  # noqa: BLE001
                 log.exception("Besides, the indexing failure could not be recorded")
+        finally:
+            self._progress.finish(flight_id)
 
 
 SYSTEM = """You are the assistant that answers questions about the PALM INVENTORY REPORT of a drone flight over palm forests and aguajales (palm swamps) in the Peruvian Amazon. Species: aguaje (Mauritia flexuosa), huasaí (Euterpe precatoria) and ungurahui (Oenocarpus bataua). You answer ONLY with the information in the report FRAGMENTS you receive. The fragments are written in Spanish and come ordered from the most to the least relevant to the question: the answer is almost always in [F1] or [F2]; ignore the ones unrelated to the question.

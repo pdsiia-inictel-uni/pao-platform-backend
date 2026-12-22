@@ -220,7 +220,7 @@ def test_complete_flow(environment, report):
     with pytest.raises(ReportAlreadyUploaded):
         repository.register(pid, report, "late.json", failed)
     flights = c.get(f"{A}/{pid}/flights").json()
-    assert [f["indexStatus"] for f in flights] == ["READY"]
+    assert [(f["indexStatus"], f["indexProgress"]) for f in flights] == [("READY", None)]
     fid = flights[0]["flightId"]
     assert c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "aguaje"}).status_code == 200
 
@@ -455,10 +455,11 @@ def test_body_too_large_and_errors(environment):
                headers={"Content-Length": str(500 * 1024 * 1024), **SPANISH,
                         "Content-Type": "multipart/form-data; boundary=x"})
     assert "tamaño máximo" in r.json()["message"]
-    assert c.get("/api/v1/layers/NOT-VALID").status_code == 400
-    assert c.get("/api/v1/layers/does-not-exist").json()["status"] == 404
+    assert c.get("/api/v1/projects/999999/summary").json()["status"] == 404
+    assert c.get("/api/v1/layers").status_code == 404  # the orthophoto catalog is withdrawn
     assert c.patch("/api/v1/projects/1").status_code == 405
-    assert c.get("/api/v1/layers/upload-x/pixel", params={"lon": "abc", "lat": 0}).json()["details"]
+    assert c.get("/api/v1/projects/abc/summary").json()["details"]
+    assert c.get("/actuator/health/readiness").json() == {"status": "UP", "components": {"db": "UP"}}
 
 
 def _sign_in(c, email, password):

@@ -7,7 +7,7 @@ de vuelos de dron y un chat con búsqueda semántica sobre cada reporte.
 
 - Python 3.11 · FastAPI · Uvicorn
 - PostgreSQL 16 · PostGIS 3 · pgvector · Alembic
-- GeoServer · shapely
+- shapely
 - Ollama (`gemma4:e2b`, `embeddinggemma`)
 - pytest · import-linter
 

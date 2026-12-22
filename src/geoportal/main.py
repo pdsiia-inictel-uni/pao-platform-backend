@@ -9,9 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from geoportal.catalog.interfaces.rest import layers_controller
 from geoportal.container import services
-from geoportal.geoservices.infrastructure.geoserver.rest_client import geoserver_reachable
 from geoportal.identity.interfaces.rest import auth_controller, users_controller
 from geoportal.identity.interfaces.rest.session import SessionMiddleware
 from geoportal.knowledge.interfaces.rest import chat_controller
@@ -56,9 +54,9 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Aguajal geoportal — API",
         version="v1",
-        description=("Catalog of orthophotos and raster value queries, projects, upload of "
-                     "flight reports (Telepalma JSON, with preview) and vector KML layers, "
-                     "per-image results and a chat with semantic search over a flight report.\n\nMessages follow the "
+        description=("Projects, upload of flight reports (Telepalma JSON, with preview) and vector "
+                     "KML layers, per-image results and a chat with semantic search over a flight "
+                     "report.\n\nMessages follow the "
                      "`Accept-Language` header (English by default, Spanish supported).\n\n"
                      "Reading published projects is open, subject to a per-IP quota. Creating, "
                      "uploading, publishing and deleting need a session (`POST "
@@ -97,9 +95,9 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeaders)
 
     error_handlers.register(app)
-    for controller in (layers_controller, projects_controller, reports_controller,
-                       flights_controller, vector_layers_controller, chat_controller,
-                       auth_controller, users_controller):
+    for controller in (projects_controller, reports_controller, flights_controller,
+                       vector_layers_controller, chat_controller, auth_controller,
+                       users_controller):
         app.include_router(controller.router)
 
     # --- health -------------------------------------------------------------------
@@ -109,19 +107,17 @@ def create_app() -> FastAPI:
 
     @app.get("/actuator/health/readiness", include_in_schema=False)
     def readiness():
-        s = services()
-        state = {"db": database_reachable(), "geoserver": geoserver_reachable(s.geoserver_reader)}
-        up = all(state.values())
+        up = database_reachable()
         return JSONResponse({"status": "UP" if up else "DOWN",
-                             "components": {k: "UP" if v else "DOWN" for k, v in state.items()}},
+                             "components": {"db": "UP" if up else "DOWN"}},
                             status_code=200 if up else 503)
 
     @app.get("/health", tags=["Operations"], summary="Health of the service and its dependencies")
     def health():
         s = services()
-        return {"status": "UP" if database_reachable() else "DOWN",
-                "db": database_reachable(),
-                "geoserver": geoserver_reachable(s.geoserver_reader),
+        db = database_reachable()
+        return {"status": "UP" if db else "DOWN",
+                "db": db,
                 "ollama": s.ollama.reachable(),
                 "model": s.ollama.model,
                 "embeddingModel": s.ollama.embedding_model}

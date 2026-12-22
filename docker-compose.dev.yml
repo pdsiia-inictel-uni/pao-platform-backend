@@ -1,6 +1,5 @@
 # Local database (PostGIS + pgvector) on port 5435.
-# GeoServer (:8080) and Ollama (:11434) run in their own containers; backend and
-# frontend run on the host. Usage: docker compose -f docker-compose.dev.yml up -d --build
+# Ollama (:11434) runs in its own container; backend and frontend run on the host. Usage: docker compose -f docker-compose.dev.yml up -d --build
 # `name: pao` keeps Compose from reusing the project name "backend" of another stack.
 name: pao
 

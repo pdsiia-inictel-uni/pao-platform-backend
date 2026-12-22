@@ -20,7 +20,7 @@ La lectura es pública; publicar requiere cuenta.
 |---|---|
 | Lenguaje y API | Python 3.11, FastAPI, Uvicorn, Pydantic Settings |
 | Base de datos | PostgreSQL 16 + PostGIS 3 + pgvector, psycopg 3, Alembic |
-| Geoespacial | GeoServer (WMS, solo lectura), shapely |
+| Geoespacial | PostGIS, shapely |
 | Lenguaje natural | Ollama: `gemma4:e2b` (respuestas) y `embeddinggemma` (vectores) |
 | Seguridad | argon2-cffi, defusedxml |
 | Calidad | pytest, import-linter |
@@ -39,12 +39,9 @@ domain → application → infrastructure → interfaces
 | `shared` | Value objects, excepciones, mensajes i18n, configuración, base de datos, Ollama, middlewares, manejo de errores |
 | `identity` | Usuarios, sesiones, contraseñas, freno de intentos de ingreso |
 | `projects` | Proyectos: crear, editar, publicar, eliminar con todo su contenido, visibilidad por usuario |
-| `catalog` | Capas raster curadas del catálogo institucional |
 | `vectors` | Lectura segura de KML, almacenamiento en PostGIS, GeoJSON |
 | `reports` | Lectura y validación del reporte de Telepalma, vuelos, resumen del proyecto |
 | `knowledge` | Fragmentos, embeddings, recuperación y chat por SSE |
-| `analysis` | Consulta de píxel (GetFeatureInfo) y coordenadas UTM |
-| `geoservices` | Cliente de lectura de GeoServer y su estado |
 | `territory` | Departamento y provincia a partir de límites empaquetados (sin internet) |
 
 `container.py` es la raíz de composición: el único lugar que decide qué adaptador
@@ -57,7 +54,7 @@ implementa cada puerto. `main.py` arma la aplicación FastAPI.
 | `domain/model/` | `aggregates.py`, `entities.py`, `value_objects.py` |
 | `domain/` | `exceptions.py`, `repositories.py` (puertos), `services.py` |
 | `application/` | `command_services.py`, `query_services.py`, `outbound_services.py` (puertos) |
-| `infrastructure/` | `persistence/` y una carpeta por tecnología (`geoserver/`, `kmz/`, `llm/`…) |
+| `infrastructure/` | `persistence/` y una carpeta por tecnología (`kml/`, `geojson/`, `llm/`…) |
 | `interfaces/rest/` | `<recurso>_controller.py`, `resources.py` (peticiones), `transform.py` (respuestas) |
 
 ### Reglas verificadas
@@ -97,7 +94,7 @@ en la base de datos, que es lo único que hay que respaldar.
 
 Migraciones en `migrations/versions/`: `0001_initial_schema`, `0002_vector_layers`,
 `0003_users`, `0004_one_kml_one_report`, `0005_drop_raster_uploads`,
-`0006_reports_from_json`. Eliminar un proyecto borra todo lo suyo: capa KML, vuelos,
+`0006_reports_from_json`, `0007_drop_raster_catalog`. Eliminar un proyecto borra todo lo suyo: capa KML, vuelos,
 reporte, fragmentos y chat.
 
 Los reportes registrados con versiones anteriores (`template_version` distinto de
@@ -195,8 +192,6 @@ Tras cambiar los fragmentos o el modelo de embeddings:
 
 | Método | Ruta | Uso |
 |---|---|---|
-| GET | `/layers` · `/layers/{slug}` | Catálogo curado y ficha de capa |
-| GET | `/layers/{slug}/pixel?lon=&lat=` | Valores de las bandas en un punto |
 | POST · DELETE | `/auth/session` | Ingresar · salir |
 | GET · PUT | `/auth/me` | Usuario actual · editar nombre y correo |
 | PUT | `/auth/me/password` | Cambiar la contraseña propia |
@@ -235,7 +230,7 @@ Hay dos plantillas completas:
 | Variable | Local | Producción |
 |---|---|---|
 | `DATABASE_URL` | `localhost:5435` | host `db` de la red interna |
-| `APP_GEOSERVER_URL` / `APP_OLLAMA_URL` | `localhost` | `geoserver` / `ollama` |
+| `APP_OLLAMA_URL` | `localhost` | `ollama` |
 | `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:4200` | URL pública `https://` |
 | `APP_SESSION_COOKIE_SECURE` | `false` | `true` (obligatorio) |
 | `APP_DOCS_ENABLED` | `true` | `false` |
@@ -245,7 +240,7 @@ origen `https://` el backend no arranca si `APP_SESSION_COOKIE_SECURE=false`.
 
 ## 10. Desarrollo local
 
-Orden de arranque: base de datos, GeoServer y Ollama → backend → frontend.
+Orden de arranque: base de datos y Ollama → backend → frontend.
 
 ```powershell
 cd C:\PROJECTS\pao\backend
@@ -258,7 +253,6 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 
 - `name: pao` en el compose es obligatorio: evita que Compose reutilice el nombre de
   proyecto `backend` de otro sistema y recree su base de datos.
-- GeoServer: `scripts/geoserver-init.sh` crea el workspace `inictel` del catálogo.
 - Ollama: `docker exec ollama ollama pull gemma4:e2b` y `... pull embeddinggemma`.
 - Windows con control de aplicaciones (Smart App Control): si bloquea `libpq.dll`,
   desinstalar `psycopg-binary` y apuntar `APP_LIBPQ_DIR` a la carpeta `bin` de PostgreSQL.
@@ -269,7 +263,7 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
    `CHANGE_ME` con contraseñas largas y aleatorias. Nunca subirlo al repositorio.
 2. Programar el respaldo de la base de datos: ahí está todo.
 3. Ejecutar las migraciones y levantar Uvicorn detrás del Nginx del frontend. Solo
-   Nginx se expone; backend, GeoServer, base de datos y Ollama quedan en la red interna.
+   Nginx se expone; backend, base de datos y Ollama quedan en la red interna.
 4. Ingresar como administrador, cambiar la contraseña y quitar `APP_ADMIN_EMAIL` y
    `APP_ADMIN_PASSWORD` del `.env`.
 5. Los límites de subida de Nginx (`GEOPORTAL_UPLOAD_MAX_BODY`,
