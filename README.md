@@ -14,11 +14,19 @@ de vuelos de dron y un chat con búsqueda semántica sobre cada reporte.
 ## Inicio rápido
 
 ```powershell
-copy .env.example .env
 docker compose -f docker-compose.dev.yml up -d --build
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn geoportal.main:app --port 8000 --app-dir src
+```
+
+Antes, crear `.env` con estos valores; el resto usa los de `configuration.py`:
+
+```
+POSTGRES_PASSWORD=<contraseña>
+DATABASE_URL=postgresql://pao:<contraseña>@localhost:5435/pao
+APP_ADMIN_EMAIL=<correo>
+APP_ADMIN_PASSWORD=<contraseña inicial>
 ```
 
 ## Pruebas
@@ -31,17 +39,29 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## Producción
 
-1. Copiar `.env.production.example` a `.env` en el servidor y reemplazar cada `CHANGE_ME`. Con
-   HTTPS, el backend no arranca si queda alguno.
-2. Ejecutar las migraciones y levantar Uvicorn detrás del Nginx del frontend. El backend, la
-   base de datos y Ollama nunca se exponen a internet.
-3. Ingresar como administrador, cambiar la contraseña y quitar `APP_ADMIN_EMAIL` y
-   `APP_ADMIN_PASSWORD` del `.env`.
-4. Programar el respaldo de la base de datos: ahí está toda la información.
+Todo corre en Docker; solo el frontend queda expuesto.
 
+```bash
+cp .env.production.example .env   # completar los valores vacíos
+docker compose up -d --build
+docker compose ps
+```
+
+El compose crea la base de datos, aplica las migraciones y descarga los modelos (unos 8 GB la
+primera vez). Después se levanta el frontend, desde su repositorio.
+
+- Hace falta un proxy HTTPS delante del frontend: sin HTTPS no se puede iniciar sesión.
+- Tras el primer ingreso, cambiar la contraseña y quitar `APP_ADMIN_EMAIL` y
+  `APP_ADMIN_PASSWORD` del `.env`.
+- `POSTGRES_PASSWORD` se fija al crear la base: cambiarla después en el `.env` no la modifica.
+- Respaldo: `docker compose exec -T db pg_dump -U pao -Fc pao > respaldo.dump`.
+  `docker compose down -v` borra la base de datos.
+- Límites y otros ajustes: `configuration.py`; se cambian en `environment` del compose.
+- Dependencias: tras editar `pyproject.toml`, regenerar `requirements.lock` con
+  `uv pip compile pyproject.toml --python-platform x86_64-manylinux_2_28 --python-version 3.11 --generate-hashes --no-header -o requirements.lock`.
 - Estado del servicio: `GET /health` (503 si la base de datos no responde).
 - Tras cambiar el modelo de embeddings o los fragmentos, o si un reporte queda a medio
-  indexar: `.\.venv\Scripts\python.exe scripts\reindex.py`.
+  indexar: `docker compose exec backend python scripts/reindex.py`.
 - Windows: si se bloquea `libpq.dll`, indicar su carpeta en la variable de Windows
   `APP_LIBPQ_DIR` (no se lee del `.env`).
 

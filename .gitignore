@@ -6,6 +6,5 @@ __pycache__/
 .import_linter_cache/
 .env
 .env.*
-!.env.example
 !.env.production.example
 .idea/

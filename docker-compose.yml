@@ -1,0 +1,87 @@
+# Production: database, Ollama, migrations and API. Nothing is published to the host.
+name: geoportal
+
+x-backend: &backend
+  image: geoportal-backend:0.0.1
+  environment:
+    DATABASE_URL: postgresql://pao:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/pao
+    DATABASE_POOL_MAX: 20
+    APP_OLLAMA_URL: http://ollama:11434
+    APP_OLLAMA_MODEL: ${APP_OLLAMA_MODEL:-gemma4:e2b}
+    APP_CORS_ALLOWED_ORIGINS: https://${GEOPORTAL_DOMAIN:?Set GEOPORTAL_DOMAIN in .env}
+    APP_SESSION_COOKIE_SECURE: "true"
+    APP_DOCS_ENABLED: "false"
+    APP_ADMIN_EMAIL: ${APP_ADMIN_EMAIL:-}
+    APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+    APP_ADMIN_FIRST_NAMES: ${APP_ADMIN_FIRST_NAMES:-Administrador}
+    APP_ADMIN_LAST_NAMES: ${APP_ADMIN_LAST_NAMES:-del geoportal}
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+
+  db:
+    build: ./docker/db
+    image: pao/postgis-pgvector:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pao
+      POSTGRES_USER: pao
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pao -d pao"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama:0.33.3
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Downloads the models once.
+  ollama-models:
+    image: ollama/ollama:0.33.3
+    restart: on-failure:5
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull embeddinggemma && ollama pull ${APP_OLLAMA_MODEL:-gemma4:e2b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    networks: [default, geoportal]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+networks:
+  # Shared with the frontend, which cannot reach the database.
+  geoportal:
+    name: geoportal
+
+volumes:
+  db_data:
+  ollama_data:
