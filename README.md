@@ -42,7 +42,7 @@ APP_ADMIN_PASSWORD=<contraseña inicial>
 Todo corre en Docker; solo el frontend queda expuesto.
 
 ```bash
-cp .env.production.example .env   # completar los valores vacíos
+cp .env.production.example .env   # completar las contraseñas y el dominio
 docker compose up -d --build
 docker compose ps
 ```
@@ -54,9 +54,10 @@ primera vez). Después se levanta el frontend, desde su repositorio.
 - Tras el primer ingreso, cambiar la contraseña y quitar `APP_ADMIN_EMAIL` y
   `APP_ADMIN_PASSWORD` del `.env`.
 - `POSTGRES_PASSWORD` se fija al crear la base: cambiarla después en el `.env` no la modifica.
-- Respaldo: `docker compose exec -T db pg_dump -U pao -Fc pao > respaldo.dump`.
+- Respaldo: `docker compose exec -T db sh -c 'pg_dump -U $POSTGRES_USER -Fc $POSTGRES_DB' > respaldo.dump`.
   `docker compose down -v` borra la base de datos.
-- Límites y otros ajustes: `configuration.py`; se cambian en `environment` del compose.
+- Toda la configuración está en el `.env`; tras cambiarla, `docker compose up -d`.
+- Sin este compose, definir además `DATABASE_URL=postgresql://usuario:contraseña@servidor:5432/base`.
 - Dependencias: tras editar `pyproject.toml`, regenerar `requirements.lock` con
   `uv pip compile pyproject.toml --python-platform x86_64-manylinux_2_28 --python-version 3.11 --generate-hashes --no-header -o requirements.lock`.
 - Estado del servicio: `GET /health` (503 si la base de datos no responde).

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -37,3 +39,10 @@ def test_unsafe_production_settings_are_refused(changes):
 
 def test_placeholders_are_allowed_locally():
     assert build(app_admin_password="CHANGE_ME", app_cors_allowed_origins="http://localhost:4200")
+
+
+def test_the_production_template_lists_every_setting():
+    lines = Path(__file__).parents[1].joinpath(".env.production.example").read_text("utf-8")
+    template = {line.split("=")[0] for line in lines.splitlines() if "=" in line}
+    # Compose builds DATABASE_URL from the POSTGRES_* values.
+    assert {name.upper() for name in Settings.model_fields} - template == {"DATABASE_URL"}
