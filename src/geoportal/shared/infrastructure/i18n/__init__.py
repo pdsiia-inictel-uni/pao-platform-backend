@@ -91,8 +91,7 @@ def join_items(items: list[str], language: str | None = None) -> str:
     last = items[-1]
     if language == SPANISH:
         lower = last.lower()
-        sounds_i = ((lower.startswith("i") or lower.startswith("hi"))
-                    and not lower.startswith("hie") and not lower.startswith("hia"))
+        sounds_i = lower.startswith(("i", "hi")) and not lower.startswith(("hie", "hia"))
         conjunction = " e " if sounds_i else " y "
     else:
         conjunction = " and "

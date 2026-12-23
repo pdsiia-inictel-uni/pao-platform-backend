@@ -7,8 +7,6 @@ from geoportal.shared.infrastructure.database import Connections
 
 
 class SqlProjectFlights:
-    """Implements `ProjectFlights`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 

@@ -8,8 +8,6 @@ from geoportal.shared.infrastructure.database import Connections
 
 
 class SqlReportSource:
-    """Implements `ReportSource`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 

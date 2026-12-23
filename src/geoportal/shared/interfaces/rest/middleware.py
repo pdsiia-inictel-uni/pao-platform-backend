@@ -8,6 +8,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -85,7 +86,7 @@ class SecurityHeaders:
             return
 
         path: str = scope.get("path", "")
-        docs = path.startswith("/docs") or path.startswith("/redoc")
+        docs = path.startswith(("/docs", "/redoc"))
         csp = (DOCS_CSP if docs else API_CSP).encode()
 
         async def send_with_headers(message: Message) -> None:
@@ -205,26 +206,31 @@ class UploadLimit:
         declared = _headers(scope).get("content-length")
         if declared and declared.isdigit() and int(declared) > limit:
             await _respond(send, 413, "error.file-too-large")
-            return
-
-        if not is_upload:
+        elif is_upload:
+            await self._admit(scope, receive, send, limit)
+        else:
             await self.app(scope, receive, send)
-            return
 
+    async def _admit(self, scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+        """An upload goes on if its client has quota left and there is a free slot."""
         client = _client(scope)
         # A preview stores nothing: only what is uploaded spends the quota.
-        counts = self.enabled and path.endswith("/uploads")
+        counts = self.enabled and scope["path"].endswith("/uploads")
         if counts and not self.quota.consume(client):
             log.warning("Upload quota exhausted for %s", client)
             await _respond(send, 429, "error.upload-rate-limit", int(self.quota.period))
             return
-
         if not self.slots.acquire(blocking=False):
             log.warning("No simultaneous upload slot; the request from %s is rejected", client)
             await _respond(send, 429, "error.upload-busy", 30)
             return
+        try:
+            await self._receive_up_to(limit, scope, receive, send)
+        finally:
+            self.slots.release()
 
-        # Second barrier: what is REALLY received.
+    async def _receive_up_to(self, limit: int, scope: Scope, receive: Receive, send: Send) -> None:
+        """Second size barrier: what is REALLY received."""
         received = 0
         exceeded = False
 
@@ -242,12 +248,8 @@ class UploadLimit:
             if not exceeded:
                 await send(message)
 
-        try:
+        with suppress(_BodyTooLarge):
             await self.app(scope, receive_counting, send_unless_exceeded)
-        except _BodyTooLarge:
-            pass
-        finally:
-            self.slots.release()
         if exceeded:
             await _respond(send, 413, "error.file-too-large")
 

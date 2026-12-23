@@ -15,8 +15,6 @@ def _vector(values: list[float]) -> str:
 
 
 class PgVectorIndex:
-    """Implements `VectorIndex`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 
@@ -35,7 +33,7 @@ class PgVectorIndex:
                 [(report_id, flight_id, project_id, f.kind, f.position, f.image_index,
                   f"{f.title}\n{f.text}",
                   json.dumps({**f.metadata, "title": f.title}, ensure_ascii=False, default=str),
-                  _vector(v)) for f, v in zip(fragments, vectors)])
+                  _vector(v)) for f, v in zip(fragments, vectors, strict=True)])
 
     def search(self, flight_id: int, vector: list[float], k: int) -> list[Hit]:
         with self._connection() as conn:

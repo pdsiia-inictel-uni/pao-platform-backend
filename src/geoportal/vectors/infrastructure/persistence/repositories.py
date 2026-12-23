@@ -26,8 +26,6 @@ _PRECISION = 7
 
 
 class SqlVectorLayerRepository:
-    """Implements `VectorLayerRepository`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 

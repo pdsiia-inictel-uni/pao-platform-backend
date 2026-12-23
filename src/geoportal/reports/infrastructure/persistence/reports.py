@@ -18,8 +18,6 @@ from geoportal.shared.infrastructure.database import Connections
 
 
 class SqlReportRepository:
-    """Implements `ReportRepository`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 
@@ -71,7 +69,6 @@ class SqlReportRepository:
             raise ReportAlreadyUploaded() from exc
         return RegisteredReport(report_id, external_id, flight_id)
 
-    # --- queries ------------------------------------------------------------------------
     def status(self, flight_id: int) -> dict[str, Any] | None:
         with self._connection() as conn:
             return conn.execute(

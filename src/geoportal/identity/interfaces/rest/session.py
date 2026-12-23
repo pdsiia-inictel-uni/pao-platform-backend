@@ -92,7 +92,6 @@ def clear_session_cookie(response: Response, secure: bool) -> None:
                            samesite="lax")
 
 
-# --- dependencies for the routes ----------------------------------------------------
 def signed_in() -> Viewer:
     """Any signed-in user, even with a temporary password (to change it)."""
     viewer = current_viewer()

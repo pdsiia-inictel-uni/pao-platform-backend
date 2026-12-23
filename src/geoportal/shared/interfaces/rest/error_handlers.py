@@ -37,6 +37,19 @@ def message_of(error: DomainError) -> str:
     return text_of(Message(error.code, error.params))
 
 
+#: The subclasses of each one answer the same status.
+_STATUS_OF: dict[type[DomainError], int] = {
+    InvalidDomainValue: 400,
+    InvalidRequest: 400,
+    Unauthenticated: 401,
+    Forbidden: 403,
+    ResourceNotFound: 404,
+    Conflict: 409,
+    RejectedInput: 422,
+    QuotaExceeded: 429,
+}
+
+
 def _validation_detail(error: dict) -> str:
     field = ".".join(str(p) for p in error.get("loc", ())[1:]) or "request"
     kind = error.get("type", "")
@@ -47,40 +60,20 @@ def _validation_detail(error: dict) -> str:
     return f"{field}: {error.get('msg', translate('validation.invalid-value'))}"
 
 
+def _domain_handler(status: int):
+    async def handle(_: Request, exc: DomainError):
+        return error_response(status, message_of(exc))
+    return handle
+
+
 def register(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
         return error_response(400, translate("validation.request-failed"),
                               [_validation_detail(e) for e in exc.errors()])
 
-    @app.exception_handler(InvalidDomainValue)
-    @app.exception_handler(InvalidRequest)
-    async def _invalid(_: Request, exc: DomainError):
-        return error_response(400, message_of(exc))
-
-    @app.exception_handler(Unauthenticated)
-    async def _unauthenticated(_: Request, exc: Unauthenticated):
-        return error_response(401, message_of(exc))
-
-    @app.exception_handler(Forbidden)
-    async def _forbidden(_: Request, exc: Forbidden):
-        return error_response(403, message_of(exc))
-
-    @app.exception_handler(ResourceNotFound)
-    async def _not_found(_: Request, exc: ResourceNotFound):
-        return error_response(404, message_of(exc))
-
-    @app.exception_handler(Conflict)
-    async def _conflict(_: Request, exc: Conflict):
-        return error_response(409, message_of(exc))
-
-    @app.exception_handler(RejectedInput)
-    async def _rejected(_: Request, exc: RejectedInput):
-        return error_response(422, message_of(exc))
-
-    @app.exception_handler(QuotaExceeded)
-    async def _quota(_: Request, exc: QuotaExceeded):
-        return error_response(429, message_of(exc))
+    for failure, status in _STATUS_OF.items():
+        app.add_exception_handler(failure, _domain_handler(status))
 
     @app.exception_handler(ServiceUnavailable)
     async def _unavailable(_: Request, exc: ServiceUnavailable):

@@ -181,8 +181,6 @@ def _facts(r: _Report) -> tuple[ReportFact, ...]:
 
 
 class TelepalmaReportReader:
-    """Implements `ReportReader`."""
-
     def read(self, content: bytes) -> FlightReport:
         try:
             text = content.decode("utf-8-sig")

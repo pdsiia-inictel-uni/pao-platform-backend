@@ -12,8 +12,6 @@ log = logging.getLogger(__name__)
 
 
 class SqlConversations:
-    """Implements `Conversations`."""
-
     def __init__(self, connection: Connections) -> None:
         self._connection = connection
 

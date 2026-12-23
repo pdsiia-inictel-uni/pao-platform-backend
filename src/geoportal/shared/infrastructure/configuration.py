@@ -13,11 +13,9 @@ MB = 1024 * 1024
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # ---- Database -----------------------------------------------------------
     database_url: str
     database_pool_max: int = Field(default=10, ge=1)
 
-    # ---- Uploaded layers ----------------------------------------------------
     app_upload_max_per_source: int = Field(default=50, ge=1)
     app_upload_max_concurrent: int = Field(default=2, ge=1)
 
@@ -29,13 +27,11 @@ class Settings(BaseSettings):
     # Flight reports (Telepalma JSON)
     app_reports_max_size_mb: int = Field(default=5, ge=1)
 
-    # ---- Ollama -------------------------------------------------------------
     app_ollama_url: str = "http://localhost:11434"
     app_ollama_model: str = "gemma4:e2b"
     app_ollama_embedding_model: str = "embeddinggemma"
     app_ollama_chat_timeout: float = 180.0
 
-    # ---- RAG ----------------------------------------------------------------
     app_rag_dimension: int = 768
     app_rag_retrieved_fragments: int = Field(default=6, ge=1, le=30)
     app_rag_max_distance: float = Field(default=0.65, gt=0, le=2)
@@ -51,7 +47,6 @@ class Settings(BaseSettings):
     app_login_max_failures: int = Field(default=5, ge=1)
     app_login_lockout_minutes: int = Field(default=15, ge=1)
 
-    # ---- HTTP ---------------------------------------------------------------
     app_cors_allowed_origins: str = "http://localhost:4200"
     app_rate_limit_enabled: bool = True
     app_rate_limit_capacity: int = Field(default=120, ge=1)
@@ -80,7 +75,6 @@ class Settings(BaseSettings):
                              "set APP_SESSION_COOKIE_SECURE=true")
         return self
 
-    # ---- Derived ------------------------------------------------------------
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.app_cors_allowed_origins.split(",") if o.strip()]

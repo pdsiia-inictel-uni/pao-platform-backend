@@ -35,8 +35,6 @@ class _Level:
 
 
 class GeoJsonPoliticalDivision:
-    """Implements `PoliticalDivision`."""
-
     def __init__(self) -> None:
         self._levels: tuple[_Level, _Level] | None = None
         self._lock = threading.Lock()
@@ -65,6 +63,7 @@ class GeoJsonPoliticalDivision:
             try:
                 geometry = shape(feature.get("geometry"))
             except Exception:  # noqa: BLE001 — an unreadable unit does not bring down the rest
+                log.warning("Unreadable unit skipped: %s", name or "(no name)")
                 continue
             if not name or geometry.is_empty:
                 continue

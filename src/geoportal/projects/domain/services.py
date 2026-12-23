@@ -16,8 +16,7 @@ def slug_from(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", without_marks.lower()).strip("-")
     if len(base) < 3:
         base = "project-" + base
-    base = base.strip("-") if len(base) <= 60 else base[:60].rstrip("-")
-    return base
+    return base[:60].strip("-")
 
 
 def can_edit(project: Project, viewer: Viewer | None) -> bool:

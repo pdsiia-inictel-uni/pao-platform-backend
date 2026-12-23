@@ -9,8 +9,6 @@ from geoportal.shared.infrastructure.ollama import Ollama
 
 
 class OllamaEmbeddings:
-    """Implements Embeddings with embeddinggemma."""
-
     def __init__(self, ollama: Ollama, dimension: int) -> None:
         self._ollama = ollama
         self._dimension = dimension
@@ -32,8 +30,6 @@ class OllamaEmbeddings:
 
 
 class OllamaAnswerWriter:
-    """Implements `AnswerWriter`."""
-
     def __init__(self, ollama: Ollama) -> None:
         self._ollama = ollama
 

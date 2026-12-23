@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import lru_cache
 
 from geoportal.identity.application.command_services import (
@@ -72,7 +72,7 @@ log = logging.getLogger(__name__)
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ThreadedBackgroundTasks:
@@ -116,19 +116,16 @@ def build(cfg: Settings | None = None) -> Services:
     cfg = cfg or settings()
     t = RequestTranslator()
 
-    # --- shared infrastructure ------------------------------------------------------
     ollama = Ollama(cfg.app_ollama_url, cfg.app_ollama_model, cfg.app_ollama_embedding_model,
                     cfg.app_ollama_chat_timeout)
     tasks = ThreadedBackgroundTasks()
 
-    # --- repositories -----------------------------------------------------------------
     projects = SqlProjectRepository(connection)
     flights = SqlProjectFlights(connection)
 
     # projects and reports
     project_queries = ProjectQueryService(projects, current_viewer)
 
-    # --- vector layers (KML): stored in PostGIS ----------------------------------------
     vectors = SqlVectorLayerRepository(connection)
     vector_commands = VectorLayerCommandService(
         project_queries, vectors, SafeKmlReader(),
@@ -139,7 +136,6 @@ def build(cfg: Settings | None = None) -> Services:
     context = FlightContext(project_queries, flights)
     report_repository = SqlReportRepository(connection)
 
-    # --- semantic search ----------------------------------------------------------------
     index = PgVectorIndex(connection)
     embeddings = OllamaEmbeddings(ollama, cfg.app_rag_dimension)
     progress = IndexingProgress()
@@ -155,7 +151,6 @@ def build(cfg: Settings | None = None) -> Services:
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
                              cfg.app_rag_max_distance)
 
-    # --- identity ------------------------------------------------------------------
     users = SqlUserRepository(connection)
     sessions = SqlSessionRepository(connection)
     hasher, secrets = Argon2PasswordHasher(), TokenSecrets()

@@ -95,7 +95,6 @@ class AuthenticationService:
     def purge_expired(self) -> int:
         return self._sessions.purge_expired(self._clock())
 
-    # --- own account --------------------------------------------------------------
     def me(self, user_id: str) -> User:
         user = self._users.find_by_id(user_id)
         if user is None:

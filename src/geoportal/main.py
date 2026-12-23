@@ -100,7 +100,6 @@ def create_app() -> FastAPI:
                        users_controller):
         app.include_router(controller.router)
 
-    # --- health -------------------------------------------------------------------
     @app.get("/actuator/health/liveness", include_in_schema=False)
     def liveness():
         return {"status": "UP"}

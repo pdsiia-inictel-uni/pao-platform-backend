@@ -156,7 +156,6 @@ class _Reading:
         self.closed_rings = 0
         self.truncated_attributes = 0
 
-    # --- stream ----------------------------------------------------------------
     def start(self, element: Element) -> None:
         if not self.stack and _local(element.tag) != "kml":
             raise VectorRejected("kml.not-kml")
@@ -201,7 +200,6 @@ class _Reading:
                              dict(self.ignored), self.repaired, self.closed_rings,
                              self.truncated_attributes)
 
-    # --- placemark --------------------------------------------------------------
     def _placemark(self, placemark: Element) -> None:
         geometry_element = next((c for c in placemark if _local(c.tag) in _GEOMETRIES), None)
         if geometry_element is None:
@@ -256,40 +254,41 @@ class _Reading:
             attributes[key] = _clean(value, MAX_ATTRIBUTE_VALUE_LENGTH)
         return attributes
 
-    # --- geometry ---------------------------------------------------------------
     def _parts(self, element: Element) -> list[dict[str, Any]]:
         """Simple geometries (Point, LineString, Polygon) of an element."""
-        kind = _local(element.tag)
-        if kind == "Point":
-            points = self._coordinates(element)
-            return [{"type": "Point", "coordinates": points[0]}] if points else []
-        if kind in ("LineString", "LinearRing"):
-            points = self._coordinates(element)
-            return [{"type": "LineString", "coordinates": points}] if len(set(points)) >= 2 else []
-        if kind == "Polygon":
-            outer = self._ring(_child(element, "outerBoundaryIs"))
-            if outer is None:
-                return []
-            holes = [ring for boundary in _children(element, "innerBoundaryIs")
-                     for ring in (self._ring(boundary, every=True) or [])]
-            return [{"type": "Polygon", "coordinates": [outer, *holes]}]
-        if kind == "MultiGeometry":
-            parts: list[dict[str, Any]] = []
-            for child in element:
-                name = _local(child.tag)
-                if name == "Model":
-                    self.ignored["Model"] += 1
-                elif name in _GEOMETRIES:
-                    parts += self._parts(child)
-            return parts
-        if kind == "Track":
-            points = self._track(element)
-            if len(set(points)) >= 2:
-                return [{"type": "LineString", "coordinates": points}]
-            return [{"type": "Point", "coordinates": points[0]}] if points else []
-        if kind == "MultiTrack":
-            return [part for track in _children(element, "Track") for part in self._parts(track)]
+        match _local(element.tag):
+            case "Point":
+                return _point(self._coordinates(element))
+            case "LineString" | "LinearRing":
+                return _line(self._coordinates(element))
+            case "Polygon":
+                return self._polygon(element)
+            case "MultiGeometry":
+                return self._multi_geometry(element)
+            case "Track":
+                points = self._track(element)
+                return _line(points) or _point(points)
+            case "MultiTrack":
+                return [part for track in _children(element, "Track") for part in self._parts(track)]
         return []
+
+    def _polygon(self, element: Element) -> list[dict[str, Any]]:
+        outer = self._ring(_child(element, "outerBoundaryIs"))
+        if outer is None:
+            return []
+        holes = [ring for boundary in _children(element, "innerBoundaryIs")
+                 for ring in (self._ring(boundary, every=True) or [])]
+        return [{"type": "Polygon", "coordinates": [outer, *holes]}]
+
+    def _multi_geometry(self, element: Element) -> list[dict[str, Any]]:
+        parts: list[dict[str, Any]] = []
+        for child in element:
+            name = _local(child.tag)
+            if name == "Model":
+                self.ignored["Model"] += 1
+            elif name in _GEOMETRIES:
+                parts += self._parts(child)
+        return parts
 
     def _ring(self, boundary: Element | None, every: bool = False):
         """The LinearRing of a boundary, closed."""
@@ -363,8 +362,6 @@ class _Reading:
 
 
 class SafeKmlReader:
-    """Implements `KmlReader`."""
-
     def read(self, content: bytes, limits: VectorLimits) -> VectorContent:
         reading = _Reading(limits)
         try:
@@ -379,3 +376,12 @@ class SafeKmlReader:
         except SafeXml.ParseError as exc:
             raise VectorRejected("kml.invalid-xml") from exc
         return reading.result()
+
+
+def _point(points: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    return [{"type": "Point", "coordinates": points[0]}] if points else []
+
+
+def _line(points: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    """A line needs two different points."""
+    return [{"type": "LineString", "coordinates": points}] if len(set(points)) >= 2 else []
