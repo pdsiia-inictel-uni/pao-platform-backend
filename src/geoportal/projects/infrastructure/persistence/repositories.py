@@ -10,7 +10,6 @@ from geoportal.projects.domain.model.aggregates import (
 from geoportal.shared.domain.viewer import Viewer
 from geoportal.shared.infrastructure.database import Connections
 
-#: The project with its owner's name, for every read.
 _SELECT = """
     SELECT p.id, p.slug, p.name, p.description, p.created_at, p.owner_id::text AS owner_id,
            p.status, p.published_at,

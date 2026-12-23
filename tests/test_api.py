@@ -136,7 +136,6 @@ def test_complete_flow(environment, report):
     c = environment
     A = "/api/v1/projects"
 
-    # projects
     r = c.post(A, json={"name": "  "})
     assert r.status_code == 400 and r.json()["message"] == "The project needs a name."
     assert r.headers["content-language"] == "en"
@@ -188,7 +187,6 @@ def test_complete_flow(environment, report):
                  f"{A}/{pid}/flights/{fid}/report/pages/1", f"{A}/{pid}/reports/previews/x/pages/1"):
         assert c.get(gone).status_code == 404
 
-    # chat
     r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "cuántas palmeras hay de cada especie"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = _events(r)
@@ -240,7 +238,6 @@ def test_complete_flow(environment, report):
     for gone in (f"{A}/{pid}/layers", f"{A}/{pid}/flights/{fid}/validation"):
         assert c.get(gone).status_code == 404
 
-    # summary
     project_summary = c.get(f"{A}/{pid}/summary").json()
     assert project_summary["layers"] == 0 and project_summary["chat"]["available"]
     assert "does not have its KML layer yet; its report places" in project_summary["text"]
@@ -291,7 +288,6 @@ def test_report_and_layer_of_the_same_flight(environment):
         assert r.status_code == 201, r.text
         return r.json()
 
-    # in one gesture
     r = upload(project("Inventario"), report=("datos_vuelo.json", json_), layer=("palmeras.kml", kml))
     assert r["flightCode"] == "prueba-z1-v1" and r["layer"]["features"] == 90
     assert not any("no coinciden" in n for n in r["notes"])
@@ -450,7 +446,6 @@ def test_publishers_and_visibility(environment):
     c = environment
     A, U = "/api/v1/projects", "/api/v1/users"
 
-    # the administrator
     me = c.get("/api/v1/auth/me").json()
     assert me["role"] == "ADMIN" and me["mustChangePassword"] is False
     assert "passwordHash" not in me and "password_hash" not in me
@@ -525,7 +520,6 @@ def test_publishers_and_visibility(environment):
         assert r.status_code == 403 and "otro publicador" in r.json()["message"]
         assert visitor.get(U).status_code == 403  # the users are the administrator's
 
-        # publication
         r = visitor.put(f"{A}/{pid}/publication")
         assert r.json()["status"] == "PUBLISHED" and r.json()["publishedAt"]
         public = next(p for p in other.get(A).json() if p["id"] == pid)

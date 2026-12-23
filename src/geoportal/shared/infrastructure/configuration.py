@@ -19,12 +19,10 @@ class Settings(BaseSettings):
     app_upload_max_per_source: int = Field(default=50, ge=1)
     app_upload_max_concurrent: int = Field(default=2, ge=1)
 
-    # Vector layers (KML)
     app_vector_max_size_mb: int = Field(default=25, ge=1)
     app_vector_max_features: int = Field(default=20_000, ge=1)
     app_vector_max_vertices: int = Field(default=1_000_000, ge=1)
 
-    # Flight reports (Telepalma JSON)
     app_reports_max_size_mb: int = Field(default=5, ge=1)
 
     app_ollama_url: str = "http://localhost:11434"
@@ -36,7 +34,6 @@ class Settings(BaseSettings):
     app_rag_retrieved_fragments: int = Field(default=6, ge=1, le=30)
     app_rag_max_distance: float = Field(default=0.65, gt=0, le=2)
 
-    # Users and sessions
     app_admin_email: str | None = None
     app_admin_password: str | None = None
     app_admin_first_names: str = "Administrador"

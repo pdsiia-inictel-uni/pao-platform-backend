@@ -27,7 +27,6 @@ from geoportal.vectors.domain.model.value_objects import (
     VectorLimits,
 )
 
-# Elements below a placemark.
 MAX_ELEMENTS_PER_PLACEMARK = 50_000
 MAX_NAME_LENGTH = 255
 MAX_DESCRIPTION_LENGTH = 4000

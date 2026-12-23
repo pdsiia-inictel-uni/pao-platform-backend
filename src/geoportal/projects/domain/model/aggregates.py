@@ -15,7 +15,6 @@ MAX_DESCRIPTION_LENGTH = 2000
 class ProjectStatus(str, Enum):
     #: Seen only by its owner and the administrator, while it is being prepared.
     DRAFT = "DRAFT"
-    #: Seen by everyone, read only.
     PUBLISHED = "PUBLISHED"
 
 

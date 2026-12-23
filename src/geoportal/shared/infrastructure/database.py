@@ -15,7 +15,6 @@ from .configuration import settings
 
 log = logging.getLogger(__name__)
 
-#: What every SQL repository receives: a factory of transactional connections.
 Connections = Callable[[], AbstractContextManager[Connection]]
 
 _pool: ConnectionPool | None = None

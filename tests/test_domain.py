@@ -27,7 +27,6 @@ from geoportal.vectors.domain.model.value_objects import title_from_filename
 from geoportal.vectors.domain.services import VectorPolicy
 
 
-# shared
 class TestValueObjects:
     def test_degenerate_extent_is_rejected(self):
         with pytest.raises(InvalidDomainValue):
@@ -67,7 +66,6 @@ class TestFigures:
         assert not vague_phrases("there are 46 images")
 
 
-# projects
 class TestProject:
     def test_slug_derived_from_the_name(self):
         assert slug_from("Aguajales de Parinari 2025") == "aguajales-de-parinari-2025"
@@ -85,7 +83,6 @@ class TestProject:
         assert Project.new("  P  ", "   ").description is None
 
 
-# uploads
 class TestAcceptedFiles:
     @pytest.mark.parametrize("data,code", [
         (b"PK\x03\x04rest", "kml.is-kmz"),
@@ -106,7 +103,6 @@ class TestAcceptedFiles:
         assert title_from_filename(None) == "KML layer"
 
 
-# reports
 class TestReports:
     def test_chat_only_with_an_indexed_report(self):
         assert chat_unavailable_reason(None, has_report=False).code == "chat.unavailable.no-report"
@@ -123,7 +119,6 @@ class TestReports:
         assert not can_be_replaced("READY") and not can_be_replaced("INDEXING")
 
 
-# territory
 def test_real_political_division_locates_parinari():
     from geoportal.territory.infrastructure.geojson.political_division import (
         GeoJsonPoliticalDivision,

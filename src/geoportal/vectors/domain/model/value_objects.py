@@ -32,7 +32,6 @@ class VectorLimits:
     max_uploads_per_source: int
     #: Nesting of Folder/Document/MultiGeometry. Real files stay under 10.
     max_depth: int = 64
-    #: Attributes kept per feature (`<ExtendedData>`).
     max_attributes: int = 50
 
     def __post_init__(self) -> None:

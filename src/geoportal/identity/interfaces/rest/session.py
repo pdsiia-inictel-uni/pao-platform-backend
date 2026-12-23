@@ -25,7 +25,6 @@ from geoportal.shared.infrastructure.viewer_context import (
 log = logging.getLogger(__name__)
 
 COOKIE = "geoportal_session"
-#: Only the API needs it.
 COOKIE_PATH = "/api"
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 

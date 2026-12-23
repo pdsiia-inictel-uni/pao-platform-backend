@@ -87,6 +87,6 @@ containers = [
     "geoportal.vectors",
     "geoportal.identity",
 ]
-# In parentheses: optional layers (not every context has all four).
+# In parentheses: optional layers.
 layers = ["(interfaces)", "(infrastructure)", "(application)", "(domain)"]
 exhaustive = false

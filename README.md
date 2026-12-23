@@ -31,7 +31,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## Producción
 
-1. Copiar `.env.production` a `.env` en el servidor y reemplazar cada `CHANGE_ME`. Con
+1. Copiar `.env.production.example` a `.env` en el servidor y reemplazar cada `CHANGE_ME`. Con
    HTTPS, el backend no arranca si queda alguno.
 2. Ejecutar las migraciones y levantar Uvicorn detrás del Nginx del frontend. El backend, la
    base de datos y Ollama nunca se exponen a internet.

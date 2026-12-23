@@ -121,7 +121,6 @@ class ReportField:
     unit: str | None = None
 
 
-#: What is registered, grouped by the block of the JSON it comes from.
 FIELDS = (
     ReportField("first_photo_time", "flight"),
     ReportField("last_photo_time", "flight"),

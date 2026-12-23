@@ -17,7 +17,6 @@ MIN_PASSWORD_LENGTH = 6
 MAX_PASSWORD_LENGTH = 128
 
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
-# The passwords anyone tries first.
 _COMMON = {"123456", "1234567", "12345678", "123456789", "1234567890", "0123456789",
            "654321", "123123", "123321", "112233", "121212", "111222", "abc123", "abcdef",
            "qwerty", "qwerty123", "qwertyuiop", "asdfgh", "zxcvbn", "iloveyou", "monkey",

@@ -125,7 +125,6 @@ def build(cfg: Settings | None = None) -> Services:
     projects = SqlProjectRepository(connection)
     flights = SqlProjectFlights(connection)
 
-    # projects and reports
     project_queries = ProjectQueryService(projects, current_viewer)
 
     vectors = SqlVectorLayerRepository(connection)

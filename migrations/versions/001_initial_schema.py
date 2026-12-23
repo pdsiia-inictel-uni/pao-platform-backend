@@ -133,7 +133,6 @@ def _vector_layers() -> None:
                 AND min_lat BETWEEN -90 AND 90 AND max_lat BETWEEN -90 AND 90
                 AND min_lon <= max_lon AND min_lat <= max_lat)
         )""")
-    # One KML layer per project.
     op.execute("CREATE UNIQUE INDEX uk_vector_layers_project ON vector_layers (project_id)")
     op.execute("CREATE INDEX ix_vector_layers_project ON vector_layers (project_id, created_at DESC)")
     op.execute("CREATE INDEX ix_vector_layers_source ON vector_layers (source_ip)")
@@ -175,7 +174,6 @@ def _reports() -> None:
             CONSTRAINT ck_reports_index_status CHECK (
                 index_status IN ('PENDING', 'INDEXING', 'READY', 'FAILED'))
         )""")
-    # One report per project.
     op.execute("CREATE UNIQUE INDEX uk_reports_project ON rag.reports (project_id)")
     op.execute("""
         CREATE TABLE rag.summary_facts (

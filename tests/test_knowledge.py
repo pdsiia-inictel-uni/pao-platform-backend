@@ -195,7 +195,6 @@ def test_the_figures_of_the_question_are_not_evidence():
     assert Decimal(500) not in allowed
 
 
-# progress of the indexing
 class TestIndexingProgress:
     @staticmethod
     def _index(monkeypatch, of_documents):
