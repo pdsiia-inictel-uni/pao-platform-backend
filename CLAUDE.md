@@ -45,7 +45,17 @@ domain → application → infrastructure → interfaces
 | `territory` | Departamento y provincia a partir de límites empaquetados (sin internet) |
 
 `container.py` es la raíz de composición: el único lugar que decide qué adaptador
-implementa cada puerto. `main.py` arma la aplicación FastAPI.
+implementa cada puerto. `main.py` arma la aplicación FastAPI: middlewares, manejo de
+errores, rutas y salud. `scripts/reindex.py` reconstruye el índice semántico.
+
+Dónde cambiar lo más habitual:
+
+| Para… | Modificar |
+|---|---|
+| Asociar una excepción nueva a un código HTTP | `_STATUS_OF` en `shared/interfaces/rest/error_handlers.py` |
+| Cambiar cuotas, tamaños y cabeceras | `shared/interfaces/rest/middleware.py` (los valores, en `.env`) |
+| Leer otra geometría del KML | `vectors/infrastructure/kml/reader.py`, método `_parts` |
+| Agregar una especie | `PALM_SPECIES` en `reports/domain/model/value_objects.py` y sus mensajes `fact.palms_<clave>`; también en el frontend y en Telepalma |
 
 ### Capas de un contexto
 
@@ -77,7 +87,8 @@ Un cambio que rompe un contrato no se acepta.
   (español), con las mismas claves.
 - **Idioma:** `LanguageMiddleware` lee `Accept-Language` (inglés por defecto, español
   disponible) y responde con `Content-Language`.
-- **Comentarios:** breves, una línea, solo cuando explican el porqué.
+- **Comentarios:** breves, solo cuando explican el porqué. Sin separadores decorativos ni
+  docstrings que repitan el nombre de la clase o la función.
 - **Errores:** siempre con el contrato `{timestamp, status, error, message, details[]}`;
   los 5xx no exponen detalles internos.
 
@@ -92,15 +103,33 @@ en la base de datos, que es lo único que hay que respaldar.
 | Reporte del vuelo | `rag.reports` (`raw_text` guarda el JSON recibido), `rag.summary_facts`, `rag.image_results` |
 | Índice semántico y chat | `rag.fragments`, `rag.chat_sessions`, `rag.chat_messages` |
 
-Migraciones en `migrations/versions/`: `0001_initial_schema`, `0002_vector_layers`,
-`0003_users`, `0004_one_kml_one_report`, `0005_drop_raster_uploads`,
-`0006_reports_from_json`, `0007_drop_raster_catalog`. Eliminar un proyecto borra todo lo suyo: capa KML, vuelos,
-reporte, fragmentos y chat.
+Cada elemento de un KML es una fila de `vector_features`: `geom` es
+`geometry(Geometry, 4326)` en 2D (la altitud se descarta), `attributes` es `jsonb` con los
+valores como texto, y `name` y `description` son texto plano. Los estilos y colores del KML
+no se guardan: el color de cada especie lo pone el frontend.
 
-Los reportes registrados con versiones anteriores (`template_version` distinto de
-`telepalma-2`) conservan sus cifras, su índice y su chat. Las columnas `coverage_pct`,
-`area_m2`, `is_selected`, `confidence` y `raw_source_text` solo tienen datos de ellos; la
-aplicación no las lee.
+| Al eliminar… | Se borra | Se conserva |
+|---|---|---|
+| El reporte | Vuelo, cifras, fotos, fragmentos, vectores y chat | La capa KML |
+| La capa KML | Sus elementos | El reporte y su chat |
+| El proyecto | Todo lo suyo | — |
+
+Migraciones en `migrations/versions/` (las ya aplicadas no se editan):
+
+| Versión | Cambio |
+|---|---|
+| `0001_initial_schema` | Esquema inicial |
+| `0002_vector_layers` | Capas KML en PostGIS |
+| `0003_users` | Usuarios y sesiones |
+| `0004_one_kml_one_report` | Una capa KML y un reporte por proyecto |
+| `0005_drop_raster_uploads` | Retira la subida de imágenes |
+| `0006_reports_from_json` | El reporte pasa a ser `datos_vuelo.json` |
+| `0007_drop_raster_catalog` | Retira el catálogo de imágenes |
+| `0008_report_data_model` | Las tablas del reporte siguen el JSON de Telepalma |
+
+Las tablas `rag.*` solo admiten reportes `telepalma-2`. La `0008` se detiene, sin cambiar nada,
+si queda alguno de un formato anterior. Después de aplicarla hay que ejecutar
+`scripts/reindex.py`.
 
 ## 6. Flujos principales
 
@@ -134,13 +163,16 @@ Si el proyecto tiene el reporte y el KML, se comparan las palmeras por especie y
 cuando no coinciden, porque pueden ser de vuelos distintos. Las palmeras por foto nunca se
 suman: las fotos se solapan.
 
-El chat responde 409 hasta que el reporte esté indexado.
+El chat responde 409 hasta que el reporte esté indexado. Mientras tanto, `GET /flights` y
+`/report/status` devuelven `indexProgress` (0 a 99, o `null` si no hay una indexación en
+marcha). El avance vive en la memoria del proceso: si el backend se reinicia a mitad, el
+reporte queda en `INDEXING` y hay que ejecutar `scripts/reindex.py` o eliminarlo y subirlo otra vez.
 
 ### Capas vectoriales (KML)
 
 `POST /projects/{p}/uploads` con el campo `layer`. Solo se acepta KML: un GeoTIFF, un KMZ
-o cualquier otro archivo responde 422 y dice qué subir. El servidor reconoce el KML por su elemento raíz `<kml>`, no por el
-nombre del archivo.
+o cualquier otro archivo responde 422 y dice qué subir. El servidor reconoce el KML por su
+elemento raíz `<kml>`, no por el nombre del archivo.
 
 | Se lee | Se ignora (con aviso) | Se rechaza |
 |---|---|---|
@@ -155,14 +187,27 @@ por sus atributos.
 
 ### Chat sobre el reporte (RAG)
 
-- **Fragmentos:** salen de las cifras registradas: ficha del vuelo, inventario por especie,
-  fotos con más palmeras, cada cifra con su unidad y una fila por foto.
-- **Recuperación:** pgvector con índice HNSW y distancia coseno, siempre filtrado por
-  vuelo. Si nada supera `APP_RAG_MAX_DISTANCE`, responde que el dato no está en el
-  reporte, sin llamar al modelo.
-- **Generación:** `gemma4:e2b` escribe solo con los fragmentos y los cita (`[F1]`…).
-- **Verificación:** cada cifra de la respuesta debe estar en los fragmentos. Si el
-  modelo inventa una, se descarta la respuesta y se entregan los pasajes literales.
+1. **Fragmentos:** siguen los bloques del JSON. `FLIGHT` (ficha, fecha, dron, altura, área),
+   `PHOTOS` (procesadas y con más palmeras), `INVENTORY` (por especie, total, densidad),
+   `METHOD` (modelo y parámetros) e `IMAGE` (una por foto).
+2. **Recuperación:** primero lo que la pregunta nombra (una foto por número o archivo, el
+   conteo por especie) y después lo más parecido: pgvector, HNSW, distancia coseno, siempre
+   dentro del vuelo. Sin nada bajo `APP_RAG_MAX_DISTANCE`, responde que el dato no está.
+3. **Redacción:** `gemma4:e2b` escribe solo con los fragmentos y los cita (`[F1]`…).
+4. **Comprobación exacta** (`knowledge/domain/verification.py`): cada cifra debe estar en los
+   fragmentos y corresponder a su especie, su foto o el total. Las cifras que escribe el
+   usuario no cuentan como prueba.
+5. **Juez:** una segunda consulta al modelo decide si todo lo afirmado está en los fragmentos.
+   Es un modelo pequeño y puede equivocarse: complementa al paso 4, no lo reemplaza.
+
+Si algo falla, incluido que el juez no responda, se entregan los pasajes literales. Nada sin
+comprobar llega a la pantalla: el SSE envía `session`, `sources`, `result` y `done`. Las
+instrucciones de los modelos están en `knowledge/application/prompts.py`.
+
+Al cambiar de modelo, de instrucciones o de fragmentos, medir la calidad con los modelos reales
+(cerca de un minuto; no usa la base de datos):
+`.\.venv\Scripts\python.exe -m pytest -m ollama`. Las preguntas y respuestas de control están
+en `tests/fixtures/chat_questions.json` y `judge_cases.json`.
 
 Tras cambiar los fragmentos o el modelo de embeddings:
 `.\.venv\Scripts\python.exe scripts\reindex.py`.
@@ -216,7 +261,8 @@ Tras cambiar los fragmentos o el modelo de embeddings:
 Toda ruta que modifica un proyecto exige la sesión de su dueño o del administrador
 (401 sin sesión, 403 si el proyecto es de otro publicador).
 
-Salud del servicio: `/health`, `/actuator/health/liveness`, `/actuator/health/readiness`.
+Salud del servicio: `/health` (base de datos y Ollama), `/actuator/health/liveness` y
+`/actuator/health/readiness`.
 Documentación interactiva: `/docs` (solo si `APP_DOCS_ENABLED=true`).
 
 ## 9. Configuración
@@ -230,6 +276,7 @@ Hay dos plantillas completas:
 | Variable | Local | Producción |
 |---|---|---|
 | `DATABASE_URL` | `localhost:5435` | host `db` de la red interna |
+| `DATABASE_POOL_MAX` | `10` | `20` |
 | `APP_OLLAMA_URL` | `localhost` | `ollama` |
 | `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:4200` | URL pública `https://` |
 | `APP_SESSION_COOKIE_SECURE` | `false` | `true` (obligatorio) |
@@ -237,6 +284,28 @@ Hay dos plantillas completas:
 
 Las credenciales no tienen valor por defecto: sin ellas el servicio no arranca. Con un
 origen `https://` el backend no arranca si `APP_SESSION_COOKIE_SECURE=false`.
+
+El resto tiene el mismo valor en los dos entornos:
+
+| Variables | Valor | Uso |
+|---|---|---|
+| `APP_VECTOR_MAX_SIZE_MB` · `_FEATURES` · `_VERTICES` | 25 · 20 000 · 1 000 000 | Límites de un KML |
+| `APP_REPORTS_MAX_SIZE_MB` | 5 | Límite de `datos_vuelo.json` |
+| `APP_UPLOAD_MAX_PER_SOURCE` · `APP_UPLOAD_MAX_CONCURRENT` | 50 · 2 | Capas KML por IP · subidas procesadas a la vez |
+| `APP_OLLAMA_MODEL` · `APP_OLLAMA_EMBEDDING_MODEL` | `gemma4:e2b` · `embeddinggemma` | Respuestas · vectores |
+| `APP_OLLAMA_CHAT_TIMEOUT` | 180 s | Espera máxima de una respuesta |
+| `APP_RAG_DIMENSION` | 768 | Tamaño del vector: depende del modelo y de la columna de la base |
+| `APP_RAG_RETRIEVED_FRAGMENTS` · `APP_RAG_MAX_DISTANCE` | 6 · 0,65 | Fragmentos por pregunta · distancia máxima aceptada |
+| `APP_ADMIN_EMAIL` · `_PASSWORD` · `_FIRST_NAMES` · `_LAST_NAMES` | — | Administrador del primer arranque |
+| `APP_SESSION_HOURS` | 12 | Duración de la sesión |
+| `APP_LOGIN_MAX_FAILURES` · `APP_LOGIN_LOCKOUT_MINUTES` | 5 · 15 | Freno de intentos de ingreso |
+| `APP_RATE_LIMIT_ENABLED` | `true` | Activa las cuotas por IP |
+| `APP_RATE_LIMIT_CAPACITY` · `_PERIOD` | 120 · 60 s | Cuota general por IP |
+| `APP_RATE_LIMIT_UPLOAD_CAPACITY` · `_PERIOD` | 3 · 600 s | Cuota de subidas por IP |
+| `APP_RATE_LIMIT_MAX_CLIENTS` | 10 000 | IP recordadas a la vez |
+
+`docker-compose.dev.yml` usa además `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` y
+`DB_PORT_HOST`.
 
 ## 10. Desarrollo local
 
@@ -255,7 +324,8 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
   proyecto `backend` de otro sistema y recree su base de datos.
 - Ollama: `docker exec ollama ollama pull gemma4:e2b` y `... pull embeddinggemma`.
 - Windows con control de aplicaciones (Smart App Control): si bloquea `libpq.dll`,
-  desinstalar `psycopg-binary` y apuntar `APP_LIBPQ_DIR` a la carpeta `bin` de PostgreSQL.
+  desinstalar `psycopg-binary`. El backend busca la de PostgreSQL en `C:\Program Files`; si
+  está en otra carpeta, indicarla en la variable **de Windows** `APP_LIBPQ_DIR` (no se lee del `.env`).
 
 ## 11. Producción
 
@@ -273,11 +343,13 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 ## 12. Seguridad
 
 - Cabeceras de seguridad en cada respuesta, CORS con lista explícita (sin comodines).
-- Cuotas por IP: general, de subidas (la vista previa no la gasta) y de espacios de procesamiento simultáneos.
-- Límite de tamaño de cuerpo con respuesta 413 legible.
+- Cuotas por IP: general y de subidas (la vista previa no gasta la segunda). Además, un
+  máximo de subidas procesadas a la vez entre todos.
+- Límite de tamaño de cuerpo, por la longitud declarada y por lo que realmente llega, con
+  respuesta 413 legible.
 - Archivos reconocidos por sus bytes, no por su nombre.
-- KML leído como flujo,
-  sin DTD, sin seguir contenido remoto y con límites de profundidad, elementos y vértices.
+- KML leído como flujo, sin DTD, sin seguir contenido remoto y con límites de
+  profundidad, elementos y vértices.
 - Sin SSRF (clientes sin redirecciones).
 - Aislamiento entre proyectos: un recurso ajeno responde 404.
 - Dependencias auditadas con `pip-audit` antes de cada versión.
@@ -292,11 +364,12 @@ docker compose -f docker-compose.dev.yml up -d --build   # pao-db en el puerto 5
 | Archivo | Cubre |
 |---|---|
 | `test_limits.py` | Cuota de subidas y tamaño máximo por ruta |
-| `test_domain.py` | Value objects, cifras, política de subida, UTM, contraseñas temporales |
+| `test_domain.py` | Value objects, cifras, archivos aceptados, estado del reporte, división política, contraseñas |
 | `test_i18n.py` | Negociación de idioma y paridad de los catálogos de mensajes |
 | `test_telepalma.py` | Reporte de Telepalma (vuelo real en `tests/fixtures`): validaciones, cruce con el KML y fragmentos |
 | `test_kml.py` | Lectura de KML, geometrías, XXE, límites |
-| `test_knowledge.py` | Chat con modelos simulados |
+| `test_knowledge.py` | Chat con modelos simulados, comprobación de cifras y avance de la indexación |
+| `test_chat_quality.py` | Calidad de las respuestas y del juez con los modelos reales (solo con `-m ollama`) |
 | `test_api.py` | Extremo a extremo sobre la base aislada `pao_test` (se omite si no hay PostgreSQL) |
 
 ## 14. Antes de entregar un cambio

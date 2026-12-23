@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from geoportal.knowledge.domain.model.fragments import Fragment, ReportToIndex
+from geoportal.knowledge.domain.verification import ReportFigures
 
 
 class ReportSource(Protocol):
@@ -14,6 +15,11 @@ class ReportSource(Protocol):
 
     def mark_index(self, report_id: int, status: str, error: str | None = None,
                    fragments: int | None = None) -> None: ...
+
+
+class ReportFacts(Protocol):
+    def figures(self, flight_id: int) -> ReportFigures:
+        """The registered counts: the reference to check what an answer claims."""
 
 
 class Embeddings(Protocol):
@@ -41,10 +47,22 @@ class VectorIndex(Protocol):
 
     def search(self, flight_id: int, vector: list[float], k: int) -> list[Hit]: ...
 
+    def named(self, flight_id: int, vector: list[float], photos: Collection[int],
+              files: Collection[str], *, species: bool) -> list[Hit]:
+        """The fragments the question names, however little they resemble it: these photos, by
+        number or by file name (lowercase), and the count by species."""
+
 
 class AnswerWriter(Protocol):
-    def stream(self, system: str, user: str) -> Iterator[str]:
+    def write(self, system: str, user: str) -> str:
         """Raises `ModelUnavailable` if the model does not answer."""
+
+
+class AnswerJudge(Protocol):
+    def objection(self, system: str, user: str) -> str | None:
+        """What the fragments do not support, or `None` if the answer is right.
+
+        Raises `ModelUnavailable` if the model does not answer or its verdict is unreadable."""
 
 
 class Conversations(Protocol):

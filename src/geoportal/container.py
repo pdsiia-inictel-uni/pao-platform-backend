@@ -22,17 +22,19 @@ from geoportal.identity.infrastructure.security.passwords import (
     Argon2PasswordHasher,
     TokenSecrets,
 )
+from geoportal.knowledge.application.chat import ReportChatService
 from geoportal.knowledge.application.command_services import (
     REPORT_LANGUAGE,
     IndexingProgress,
-    ReportChatService,
     ReportIndexer,
 )
 from geoportal.knowledge.infrastructure.llm.ollama_adapters import (
+    OllamaAnswerJudge,
     OllamaAnswerWriter,
     OllamaEmbeddings,
 )
 from geoportal.knowledge.infrastructure.persistence.conversations import SqlConversations
+from geoportal.knowledge.infrastructure.persistence.report_facts import SqlReportFacts
 from geoportal.knowledge.infrastructure.persistence.report_source import SqlReportSource
 from geoportal.knowledge.infrastructure.persistence.vector_index import PgVectorIndex
 from geoportal.projects.application.command_services import (
@@ -146,7 +148,8 @@ def build(cfg: Settings | None = None) -> Services:
                                    flights, tasks, indexer, cfg.max_report_size, vector_layers)
     flight_queries = FlightQueryService(project_queries, context, report_repository,
                                         progress.percent)
-    chat = ReportChatService(embeddings, index, OllamaAnswerWriter(ollama),
+    chat = ReportChatService(embeddings, index, SqlReportFacts(connection),
+                             OllamaAnswerWriter(ollama), OllamaAnswerJudge(ollama),
                              SqlConversations(connection), flight_queries.require_chat_available,
                              RequestTranslator, cfg.app_rag_retrieved_fragments,
                              cfg.app_rag_max_distance)

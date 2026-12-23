@@ -9,15 +9,23 @@ from typing import Any
 
 
 class FragmentKind:
+    """The blocks of the Telepalma JSON; IMAGE is one row of its `photo_results`."""
+
     FLIGHT = "FLIGHT"
-    SUMMARY = "SUMMARY"
+    PHOTOS = "PHOTOS"
+    INVENTORY = "INVENTORY"
+    METHOD = "METHOD"
     IMAGE = "IMAGE"
+
+
+#: `metadata.key` of the fragment with the count of every species.
+SPECIES_KEY = "species"
 
 
 @dataclass(frozen=True)
 class Fact:
     key: str
-    section: str  # processing | results | parameters
+    section: str  # flight | photos | inventory | method
     value: str
     number: Decimal | None
     unit: str | None

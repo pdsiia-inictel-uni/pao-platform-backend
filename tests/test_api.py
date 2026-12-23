@@ -37,9 +37,13 @@ class _Embeddings:
 
 
 class _Writer:
-    def stream(self, system, user):
-        yield "According to the report "
-        yield "[F1]."
+    def write(self, system, user):
+        return "According to the report [F1]."
+
+
+class _Judge:
+    def objection(self, system, user):
+        return None
 
 
 class _Synchronous:
@@ -96,6 +100,7 @@ def environment():
     s.indexer._embeddings = _Embeddings()
     s.chat._embeddings = _Embeddings()
     s.chat._writer = _Writer()
+    s.chat._judge = _Judge()
     s.chat._max_distance = 1.0
 
     with TestClient(create_app()) as client:
@@ -158,8 +163,8 @@ def test_complete_flow(environment, report):
     preview = r.json()
     assert r.status_code == 200 and preview["flight"]["code"] == "prueba-z1-v1"
     assert preview["images"] == {"total": 18, "ok": 16, "failed": 2}
-    assert preview["facts"][0] == {"key": "total_images", "label": "Total de imágenes",
-                                   "value": "18", "unit": None}
+    assert {"key": "total_images", "label": "Total de imágenes", "value": "18",
+            "unit": None} in preview["facts"]
     assert preview["notes"] == ["Al confirmar se registrará el vuelo «prueba-z1-v1» en este proyecto."]
     assert preview["warnings"] == []
     assert c.get(f"{A}/{pid}/flights").json() == []
@@ -188,10 +193,14 @@ def test_complete_flow(environment, report):
     r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "cuántas palmeras hay de cada especie"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = _events(r)
-    assert [n for n, _ in events] == ["session", "sources", "token", "token", "result", "done"]
+    assert [n for n, _ in events] == ["session", "sources", "result", "done"]
     result = events[-2][1]
     assert result["verified"] and result["sources"][0]["ref"] == "F1"
     assert any(": 41 palmeras" in s["excerpt"] for s in result["sources"])
+    # The photo the question names always comes first, by number or by file name.
+    for question in ("palmeras de la imagen 4", "palmeras de DJI_20251211111611_0044_V.JPG"):
+        r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": question})
+        assert _events(r)[-2][1]["sources"][0]["imageIndex"] == 4
     assert c.post(f"{A}/{other}/flights/{fid}/chat", json={"question": "hello"}).status_code == 404
 
     # --- a single report per project -------------------------------------------------
@@ -301,39 +310,36 @@ def test_report_and_layer_of_the_same_flight(environment):
     assert any("no coinciden" in n for n in upload(pid, layer=("palmeras.kml", other))["notes"])
 
 
-def test_reports_of_earlier_versions_keep_their_chat(environment):
-    """The migration drops files, pages and states; figures, index and conversation stay."""
+def test_the_data_model_migration_keeps_the_reports(environment):
+    """0008 drops what only the old reports had, and refuses to run while there is one."""
     import psycopg
     from alembic import command
     from alembic.config import Config
 
     c = environment
     A = "/api/v1/projects"
-    pid = c.post(A, json={"name": "Reporte antiguo"}).json()["id"]
+    pid = c.post(A, json={"name": "Modelo de datos"}).json()["id"]
     fid = c.post(f"{A}/{pid}/uploads", files={"report": ("r.json", REPORT.read_bytes())}).json()["flightId"]
     root = Path(__file__).resolve().parents[1]
     configuration = Config(str(root / "alembic.ini"))
     configuration.set_main_option("script_location", str(root / "migrations"))
-    command.downgrade(configuration, "0005")
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-        conn.execute("UPDATE rag.reports SET template_version = 'tpl-0123' "
-                     "WHERE project_id = %s", (pid,))
-        conn.execute("DELETE FROM rag.summary_facts WHERE project_id = %s AND fact_key LIKE 'palms%%'",
-                     (pid,))
-        conn.execute("UPDATE rag.fragments SET kind = 'PAGE', page = 1 WHERE project_id = %s "
-                     "AND position = 1", (pid,))
-        conn.execute("UPDATE rag.image_results SET status = 'FAILED', tree_count = NULL "
-                     "WHERE project_id = %s AND image_index = 1", (pid,))
+    command.downgrade(configuration, "0007")
+
+    def set_format(value):
+        with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+            conn.execute("UPDATE rag.reports SET template_version = %s WHERE project_id = %s", (value, pid))
+
+    set_format("tpl-0123")
+    with pytest.raises(Exception, match="old format"):
+        command.upgrade(configuration, "head")
+    set_format("telepalma-2")
     command.upgrade(configuration, "head")
 
     flight = c.get(f"{A}/{pid}/flights").json()[0]
-    assert flight["chatAvailable"] and flight["palms"] is None and flight["photos"] == 16
+    assert flight["chatAvailable"] and flight["palms"] == 90 and flight["photos"] == 16
     assert len(c.get(f"{A}/{pid}/flights/{fid}/image-results.geojson").json()["features"]) == 16
     r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "cuántas palmeras de cada especie"})
     assert _events(r)[-2][1]["sourceType"] == "SEMANTIC"
-    r = c.post(f"{A}/{pid}/uploads", files={"layer": ("palmeras.kml", LAYER.read_bytes())},
-               headers=SPANISH)
-    assert r.status_code == 201 and not any("no coinciden" in n for n in r.json()["notes"])
 
 
 def test_vector_layers(environment):

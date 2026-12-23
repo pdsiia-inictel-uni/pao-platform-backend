@@ -45,7 +45,7 @@ class SqlReportRepository:
                 report_id = conn.execute(
                     """
                     INSERT INTO rag.reports (external_id, flight_id, project_id, filename,
-                                             content_hash, template_version, generated_at, raw_text,
+                                             content_hash, format_version, generated_at, raw_text,
                                              index_status)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PENDING')
                     RETURNING id
@@ -61,7 +61,7 @@ class SqlReportRepository:
                      for f in report.facts])
                 cur.executemany(
                     "INSERT INTO rag.image_results (report_id, flight_id, project_id, image_index, "
-                    "filename, tree_count, geom) VALUES (%s, %s, %s, %s, %s, %s, "
+                    "filename, palms, geom) VALUES (%s, %s, %s, %s, %s, %s, "
                     "ST_SetSRID(ST_MakePoint(%s, %s), 4326))",
                     [(report_id, flight_id, project_id, p.index, p.filename, p.palms, p.lon, p.lat)
                      for p in report.photos])
@@ -74,7 +74,7 @@ class SqlReportRepository:
             return conn.execute(
                 """
                 SELECT external_id AS "reportId",
-                       uploaded_at AS "uploadedAt", template_version AS "templateVersion",
+                       uploaded_at AS "uploadedAt", format_version AS "formatVersion",
                        filename, generated_at AS "generatedAt", index_status AS "indexStatus",
                        indexed_at AS "indexedAt", fragment_count AS "fragmentCount"
                   FROM rag.reports WHERE flight_id = %s
@@ -114,15 +114,15 @@ class SqlReportRepository:
         with self._connection() as conn:
             rows = conn.execute(
                 """
-                SELECT image_index, filename, tree_count, ST_AsGeoJSON(geom)::json AS geometry
+                SELECT image_index, filename, palms, ST_AsGeoJSON(geom)::json AS geometry
                   FROM rag.image_results
-                 WHERE flight_id = %s AND geom IS NOT NULL
+                 WHERE flight_id = %s
                  ORDER BY image_index
                 """, (flight_id,)).fetchall()
         return {"type": "FeatureCollection", "features": [
             {"type": "Feature", "id": r["image_index"], "geometry": r["geometry"],
              "properties": {"image_index": r["image_index"], "filename": r["filename"],
-                            "palms": r["tree_count"]}}
+                            "palms": r["palms"]}}
             for r in rows]}
 
     def bounding_box(self, flight_id: int) -> dict[str, float] | None:
@@ -132,7 +132,7 @@ class SqlReportRepository:
                 SELECT ST_XMin(e) AS "minLon", ST_YMin(e) AS "minLat",
                        ST_XMax(e) AS "maxLon", ST_YMax(e) AS "maxLat"
                   FROM (SELECT ST_Extent(geom)::geometry AS e FROM rag.image_results
-                         WHERE flight_id = %s AND geom IS NOT NULL) s
+                         WHERE flight_id = %s) s
                 """, (flight_id,)).fetchone()
         if row is None or row["minLon"] is None:
             return None

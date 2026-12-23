@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
 
 from geoportal.knowledge.domain.model.fragments import Fragment
+from geoportal.shared.application.exceptions import ModelUnavailable
 from geoportal.shared.infrastructure.ollama import Ollama
 
 
@@ -33,7 +34,25 @@ class OllamaAnswerWriter:
     def __init__(self, ollama: Ollama) -> None:
         self._ollama = ollama
 
-    def stream(self, system: str, user: str) -> Iterator[str]:
-        return self._ollama.stream_chat(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            temperature=0.1, max_tokens=500)
+    def write(self, system: str, user: str) -> str:
+        return self._ollama.chat(system, user, temperature=0.1, max_tokens=500)
+
+
+class OllamaAnswerJudge:
+    """A second reading by the model, with a verdict of fixed shape."""
+
+    _VERDICT = {"type": "object",
+                "properties": {"reason": {"type": "string"}, "stated": {"type": "boolean"}},
+                "required": ["reason", "stated"]}
+
+    def __init__(self, ollama: Ollama) -> None:
+        self._ollama = ollama
+
+    def objection(self, system: str, user: str) -> str | None:
+        raw = self._ollama.chat(system, user, temperature=0.0, max_tokens=400,
+                                schema=self._VERDICT)
+        try:
+            verdict = json.loads(raw)
+            return None if verdict["stated"] is True else str(verdict["reason"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ModelUnavailable(f"unreadable verdict of the judge: {exc}") from exc

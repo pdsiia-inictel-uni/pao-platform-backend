@@ -119,28 +119,29 @@ class _Report(_Strict):
 @dataclass(frozen=True)
 class ReportField:
     key: str
-    section: str  # processing | results | parameters
+    section: str  # flight | photos | inventory | method
     unit: str | None = None
 
 
+#: What is registered, grouped by the block of the JSON it comes from.
 FIELDS = (
-    ReportField("total_images", "processing"),
-    ReportField("processed_images_ok", "processing"),
-    ReportField("failed_images", "processing"),
-    ReportField("first_photo_time", "processing"),
-    ReportField("last_photo_time", "processing"),
-    ReportField("palms_total", "results"),
-    *(ReportField(f"palms_{key}", "results") for key in PALM_SPECIES),
-    ReportField("photographed_area_ha", "results", "ha"),
-    ReportField("palms_per_ha", "results", "palmeras/ha"),
-    ReportField("drone", "parameters"),
-    ReportField("flight_altitude_m", "parameters", "m"),
-    ReportField("gsd_cm_px", "parameters", "cm/px"),
-    ReportField("coordinate_system", "parameters"),
-    ReportField("detection_model", "parameters"),
-    ReportField("min_confidence", "parameters"),
-    ReportField("min_views", "parameters"),
-    ReportField("canopy_height_m", "parameters", "m"),
+    ReportField("first_photo_time", "flight"),
+    ReportField("last_photo_time", "flight"),
+    ReportField("drone", "flight"),
+    ReportField("flight_altitude_m", "flight", "m"),
+    ReportField("gsd_cm_px", "flight", "cm/px"),
+    ReportField("photographed_area_ha", "flight", "ha"),
+    ReportField("coordinate_system", "flight"),
+    ReportField("total_images", "photos"),
+    ReportField("processed_images_ok", "photos"),
+    ReportField("failed_images", "photos"),
+    ReportField("palms_total", "inventory"),
+    *(ReportField(f"palms_{key}", "inventory") for key in PALM_SPECIES),
+    ReportField("palms_per_ha", "inventory", "palmeras/ha"),
+    ReportField("detection_model", "method"),
+    ReportField("min_confidence", "method"),
+    ReportField("min_views", "method"),
+    ReportField("canopy_height_m", "method", "m"),
 )
 
 SECTION_OF = {f.key: f.section for f in FIELDS}

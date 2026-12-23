@@ -34,10 +34,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers -m 'not ollama'"
 markers = [
     "db: needs PostgreSQL (skipped if it is not available)",
-    "ollama: needs Ollama (skipped if it does not answer)",
+    "ollama: quality of the answers with the real models (only with -m ollama)",
 ]
 
 # -----------------------------------------------------------------------------

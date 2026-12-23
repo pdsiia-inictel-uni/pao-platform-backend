@@ -27,7 +27,7 @@ class SqlReportSource:
                 "FROM rag.summary_facts WHERE report_id = %s ORDER BY id", (report_id,)).fetchall()
             images = conn.execute(
                 """
-                SELECT image_index, filename, tree_count, ST_Y(geom) AS lat, ST_X(geom) AS lon
+                SELECT image_index, filename, palms, ST_Y(geom) AS lat, ST_X(geom) AS lon
                   FROM rag.image_results WHERE report_id = %s ORDER BY image_index
                 """, (report_id,)).fetchall()
         return ReportToIndex(
@@ -36,7 +36,7 @@ class SqlReportSource:
             generated_at=r["generated_at"], file_name=r["filename"],
             facts=[Fact(f["fact_key"], SECTION_OF[f["fact_key"]], f["fact_value"],
                         f["numeric_value"], f["unit"]) for f in facts],
-            images=[ImageRow(i["image_index"], i["filename"], i["tree_count"], i["lat"], i["lon"])
+            images=[ImageRow(i["image_index"], i["filename"], i["palms"], i["lat"], i["lon"])
                     for i in images],
         )
 

@@ -57,9 +57,9 @@ class TestFigures:
 
     def test_foreign_figures_in_either_notation(self):
         allowed = {Decimal(2576), Decimal("63.63")}
-        assert foreign_figures("son 2 576 árboles y 64 %", allowed) == ["64"]
-        assert foreign_figures("there are 2,576 trees and 63.63 %", allowed) == []
-        assert foreign_figures("hay 2 576 árboles y 63,63 %", allowed) == []
+        assert foreign_figures("son 2 576 palmeras y 64 %", allowed) == ["64"]
+        assert foreign_figures("there are 2,576 palms and 63.63 %", allowed) == []
+        assert foreign_figures("hay 2 576 palmeras y 63,63 %", allowed) == []
 
     def test_vagueness_in_both_languages(self):
         assert vague_phrases("hay aproximadamente 46 imágenes")

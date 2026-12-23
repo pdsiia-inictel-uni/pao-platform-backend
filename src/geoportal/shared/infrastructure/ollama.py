@@ -1,18 +1,13 @@
-"""Ollama client: generation (streaming or not) and embeddings."""
+"""Ollama client: generation and embeddings."""
 
 from __future__ import annotations
 
-import json
-import logging
 import re
-from collections.abc import Iterator
 from typing import Any
 
 import httpx
 
 from geoportal.shared.application.exceptions import ModelUnavailable
-
-log = logging.getLogger(__name__)
 
 #: Some models prepend their reasoning even when asked not to think.
 _THINKING = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -29,49 +24,23 @@ class Ollama:
         self.embedding_model = embedding_model
         self.timeout = timeout
 
-    def _body(self, messages: list[dict[str, str]], temperature: float, max_tokens: int,
-              stream: bool) -> dict[str, Any]:
-        return {
+    def chat(self, system: str, user: str, *, temperature: float, max_tokens: int,
+             schema: dict[str, Any] | None = None) -> str:
+        """With `schema`, the answer is a JSON of that shape."""
+        body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
-            "stream": stream,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False,
             "think": False,
-            # Low temperature: it is not a creative task.
             "options": {"temperature": temperature, "num_predict": max_tokens},
         }
-
-    def chat(self, messages: list[dict[str, str]], *, temperature: float = 0.2,
-             max_tokens: int = 500, timeout: float | None = None) -> str:
+        if schema:
+            body["format"] = schema
         try:
-            response = httpx.post(f"{self.url}/api/chat",
-                                  json=self._body(messages, temperature, max_tokens, False),
-                                  timeout=timeout or self.timeout)
+            response = httpx.post(f"{self.url}/api/chat", json=body, timeout=self.timeout)
             response.raise_for_status()
             return without_thinking(response.json()["message"]["content"])
         except (httpx.HTTPError, KeyError, ValueError) as exc:
-            raise ModelUnavailable(f"Ollama did not answer the chat: {exc}") from exc
-
-    def stream_chat(self, messages: list[dict[str, str]], *, temperature: float = 0.2,
-                    max_tokens: int = 600) -> Iterator[str]:
-        """Yields the pieces as they arrive."""
-        try:
-            with httpx.stream("POST", f"{self.url}/api/chat",
-                              json=self._body(messages, temperature, max_tokens, True),
-                              timeout=self.timeout) as response:
-                response.raise_for_status()
-                for line in response.iter_lines():
-                    if not line:
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    piece = chunk.get("message", {}).get("content", "")
-                    if piece:
-                        yield piece
-                    if chunk.get("done"):
-                        break
-        except httpx.HTTPError as exc:
             raise ModelUnavailable(f"Ollama did not answer the chat: {exc}") from exc
 
     def embeddings(self, texts: list[str], *, timeout: float = 120.0) -> list[list[float]]:

@@ -154,14 +154,18 @@ def test_the_counts_per_photo_are_never_added_up(fragments, report):
 
 def test_one_fragment_per_photo_with_its_point(fragments, report):
     photos = [f for f in fragments if f.kind == "IMAGE"]
+    first = report.photos[0]
     assert [f.image_index for f in photos] == [p.index for p in report.photos]
-    assert photos[0].metadata == {"lat": report.photos[0].lat, "lon": report.photos[0].lon}
+    assert photos[0].metadata == {"lat": first.lat, "lon": first.lon, "file": first.filename.lower()}
 
 
-def test_sections_figures_and_positions(fragments):
-    titles = {f.title for f in fragments if f.kind == "SUMMARY"}
-    assert {"Resumen del procesamiento", "Resultados globales", "Parámetros usados",
-            "Total de palmeras"} <= titles
+def test_the_fragments_follow_the_blocks_of_the_json(fragments):
+    kinds = {f.title: f.kind for f in fragments}
+    assert {"Datos del vuelo": "FLIGHT", "Fecha de las fotos": "FLIGHT", "Dron": "FLIGHT",
+            "Fotos procesadas": "PHOTOS", "Fotos con más palmeras": "PHOTOS",
+            "Cifras del inventario": "INVENTORY", "Total de palmeras": "INVENTORY",
+            "Método de detección": "METHOD", "Confianza mínima": "METHOD"}.items() <= kinds.items()
+    assert "11/12/2025" in next(f.text for f in fragments if f.title == "Fecha de las fotos")
     assert [f.position for f in fragments] == list(range(len(fragments)))
     assert all(f.text.strip() for f in fragments)
 
@@ -169,5 +173,5 @@ def test_sections_figures_and_positions(fragments):
 def test_every_figure_has_its_label_in_both_languages():
     for language in ("en", "es"):
         catalog = _catalog(language)
-        assert all(f"fact.{f.key}" in catalog for f in FIELDS)
+        assert all(f"fact.{f.key}" in catalog and f"report-section.{f.section}" in catalog for f in FIELDS)
         assert all(f"species.{key}" in catalog for key in PALM_SPECIES)
