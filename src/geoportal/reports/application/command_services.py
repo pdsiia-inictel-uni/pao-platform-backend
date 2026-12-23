@@ -120,7 +120,7 @@ class ReportCommandService:
         flight = self._flights.by_id(project_id, flight_id)
         if flight is None:
             raise FlightNotFound("flight.not-found", flight_id=flight_id, project_id=project_id)
-        if self._reports.status(flight.id) is None:
+        if self._reports.index_status(flight.id) is None:
             raise FlightNotFound("flight.no-report", flight=flight.code)
         self._flights.delete(project_id, flight.id)
         log.info("Report of flight %s deleted from project %s", flight.code, project_id)

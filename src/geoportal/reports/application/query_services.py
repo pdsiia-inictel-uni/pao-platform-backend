@@ -15,7 +15,6 @@ from geoportal.reports.domain.exceptions import ChatUnavailable, FlightNotFound
 from geoportal.reports.domain.model.value_objects import FlightReference
 from geoportal.reports.domain.services import can_be_replaced, chat_unavailable_reason
 from geoportal.shared.application.i18n import Translator
-from geoportal.shared.domain.messages import Message
 from geoportal.shared.domain.value_objects import Extent
 from geoportal.territory.domain.model.value_objects import AdministrativeLocation
 from geoportal.territory.domain.repositories import PoliticalDivision
@@ -53,29 +52,18 @@ class FlightQueryService:
         return [{**f, "indexProgress": self._index_progress(f["flightId"])}
                 for f in self._reports.flights(project_id)]
 
-    def status(self, project_id: int, flight_id: int) -> dict[str, Any]:
-        flight = self._context.require(project_id, flight_id)
-        row = self._reports.status(flight.id)
-        base = {"flightId": flight.id, "flightCode": flight.code}
-        if row is None:
-            # A flight without a report is a legitimate state («no report»), not an error.
-            return {**base, "reportId": None, "indexStatus": None, "indexProgress": None,
-                    "chatAvailable": False,
-                    "chatReason": chat_unavailable_reason(None, has_report=False)}
-        reason = chat_unavailable_reason(row["indexStatus"], has_report=True)
-        return {**base, **row, "indexProgress": self._index_progress(flight.id),
-                "chatAvailable": reason is None, "chatReason": reason}
-
     def geojson(self, project_id: int, flight_id: int) -> dict[str, Any]:
         flight = self._context.require(project_id, flight_id)
         return self._reports.geojson(flight.id)
 
-    def require_chat_available(self, project_id: int, flight_id: int) -> dict[str, Any]:
-        status = self.status(project_id, flight_id)
-        if not status["chatAvailable"]:
-            reason: Message = status["chatReason"]
+    def require_chat_available(self, project_id: int, flight_id: int) -> str:
+        """The code of the flight, if its report is indexed."""
+        flight = self._context.require(project_id, flight_id)
+        index_status = self._reports.index_status(flight.id)
+        reason = chat_unavailable_reason(index_status, has_report=index_status is not None)
+        if reason is not None:
             raise ChatUnavailable(reason.code, **reason.params)
-        return status
+        return flight.code
 
 
 _MIN_SIDE = 1e-5

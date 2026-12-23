@@ -22,12 +22,6 @@ def get_all(project_id: ProjectId, s: Services = Depends(services)):
     return localized_json(s.flights.flights(project_id))
 
 
-@router.get("/{flight_id}/report/status",
-            summary="State of the report, of its indexing and chat availability")
-def get_report_status(project_id: ProjectId, flight_id: FlightId, s: Services = Depends(services)):
-    return localized_json(s.flights.status(project_id, flight_id))
-
-
 @router.delete("/{flight_id}/report", status_code=204,
                summary="Deletes the flight report, with its flight, results and chat")
 def delete_report(project_id: ProjectId, _: Editor, flight_id: FlightId,

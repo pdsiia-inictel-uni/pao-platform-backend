@@ -67,7 +67,7 @@ def sources_resource(hits: list[Hit]) -> list[dict[str, Any]]:
 
 def allowed_figures(question: str, hits: list[Hit]) -> set[Decimal]:
     """The figures of the fragments. Those of the question do not count: the user may be wrong."""
-    # …except the number of the photo they ask about, needed to say that it does not exist.
+    # Except the photo number they ask about.
     allowed = {Decimal(i) for i in photos_asked(question).ids}
     for h in hits:
         allowed |= numbers_in(h.text, REPORT_LANGUAGE) | numbers_in(h.title, REPORT_LANGUAGE)
@@ -97,7 +97,7 @@ def _point(hits: list[Hit], answer: str) -> list[dict[str, Any]]:
 class ReportChatService:
     def __init__(self, embeddings: Embeddings, index: VectorIndex, facts: ReportFacts,
                  writer: AnswerWriter, judge: AnswerJudge, conversations: Conversations,
-                 require_available: Callable[[int, int], dict],
+                 require_available: Callable[[int, int], str],
                  translator_for: Callable[[str], Translator], k: int, max_distance: float) -> None:
         self._embeddings = embeddings
         self._index = index
@@ -111,9 +111,9 @@ class ReportChatService:
         self._max_distance = max_distance
 
     def prepare(self, project_id: int, flight_id: int, session_id: int | None) -> tuple[int, str]:
-        status = self._require_available(project_id, flight_id)
+        flight_code = self._require_available(project_id, flight_id)
         session = self._conversations.ensure_session(project_id, flight_id, session_id)
-        return session, status["flightCode"]
+        return session, flight_code
 
     def converse(self, flight_id: int, flight_code: str, question: str, session_id: int,
                  language: str) -> Iterator[tuple[str, dict[str, Any]]]:

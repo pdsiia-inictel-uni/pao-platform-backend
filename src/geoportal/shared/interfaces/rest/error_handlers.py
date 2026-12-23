@@ -6,6 +6,7 @@ import logging
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from psycopg import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from geoportal.shared.application.exceptions import ServiceUnavailable
@@ -79,6 +80,12 @@ def register(app: FastAPI) -> None:
     async def _unavailable(_: Request, exc: ServiceUnavailable):
         log.error("%s: %s", type(exc).__name__, exc.detail)
         return error_response(503, translate(exc.public_message_code))
+
+    # Text the database cannot store, such as NUL bytes.
+    @app.exception_handler(DataError)
+    async def _unstorable(_: Request, exc: DataError):
+        log.warning("Value refused by the database: %s", exc)
+        return error_response(400, translate("error.invalid-request"))
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException):

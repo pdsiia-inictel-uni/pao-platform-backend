@@ -37,4 +37,5 @@ def test_each_route_has_its_body_limit(client, path, limit):
 
 
 def test_a_body_without_declared_length_is_also_cut(client):
-    assert client.post(PREVIEW, content=(b"x" * 6 for _ in range(3))).status_code == 413
+    for path in (PREVIEW, "/api/v1/auth/session"):
+        assert client.post(path, content=(b"x" * 6 for _ in range(3))).status_code == 413

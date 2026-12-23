@@ -110,8 +110,13 @@ class AuthenticationService:
 
     def change_password(self, user_id: str, current: str | None, new: str | None) -> SignedIn:
         user = self.me(user_id)
+        key = f"password|{user_id}"
+        if self._throttle.blocked(key):
+            raise TooManyAttempts(self._throttle.minutes)
         if not self._hasher.verify(user.password_hash, current or ""):
+            self._throttle.failed(key)
             raise WrongCurrentPassword()
+        self._throttle.succeeded(key)
         password = check_new_password(new, user.email)
         if password == current:
             raise PasswordUnchanged()

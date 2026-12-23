@@ -69,16 +69,11 @@ class SqlReportRepository:
             raise ReportAlreadyUploaded() from exc
         return RegisteredReport(report_id, external_id, flight_id)
 
-    def status(self, flight_id: int) -> dict[str, Any] | None:
+    def index_status(self, flight_id: int) -> str | None:
         with self._connection() as conn:
-            return conn.execute(
-                """
-                SELECT external_id AS "reportId",
-                       uploaded_at AS "uploadedAt", format_version AS "formatVersion",
-                       filename, generated_at AS "generatedAt", index_status AS "indexStatus",
-                       indexed_at AS "indexedAt", fragment_count AS "fragmentCount"
-                  FROM rag.reports WHERE flight_id = %s
-                """, (flight_id,)).fetchone()
+            row = conn.execute("SELECT index_status FROM rag.reports WHERE flight_id = %s",
+                               (flight_id,)).fetchone()
+        return row["index_status"] if row else None
 
     def flights(self, project_id: int) -> list[dict[str, Any]]:
         with self._connection() as conn:

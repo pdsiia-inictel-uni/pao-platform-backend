@@ -31,7 +31,8 @@ class ReportRepository(Protocol):
         `replaces`: flights whose failed report gives way to this one.
         Raises `ReportAlreadyUploaded` if the project already has one."""
 
-    def status(self, flight_id: int) -> dict[str, Any] | None: ...
+    def index_status(self, flight_id: int) -> str | None:
+        """`None` if the flight has no report."""
 
     def flights(self, project_id: int) -> list[dict[str, Any]]: ...
 

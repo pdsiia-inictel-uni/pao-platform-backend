@@ -1,6 +1,5 @@
-# Local database (PostGIS + pgvector) on port 5435.
-# Ollama (:11434) runs in its own container; backend and frontend run on the host. Usage: docker compose -f docker-compose.dev.yml up -d --build
-# `name: pao` keeps Compose from reusing the project name "backend" of another stack.
+# Local database (PostGIS + pgvector).
+# Fixed name: avoids clashing with other "backend" stacks.
 name: pao
 
 services:

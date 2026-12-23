@@ -5,6 +5,8 @@ from __future__ import annotations
 import glob
 import os
 
+__version__ = "0.0.1"
+
 
 def _prepare_libpq() -> None:
     """Makes libpq.dll visible to psycopg on Windows."""

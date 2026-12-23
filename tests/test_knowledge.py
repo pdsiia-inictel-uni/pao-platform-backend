@@ -83,7 +83,7 @@ def _converse(hits, text=None, language="es", judge=None, named=(), question="¿
     service = ReportChatService(_Embeddings(), _Index(hits, named),
                                 SimpleNamespace(figures=lambda _: FIGURES), _Writer(text),
                                 judge or _Judge(), conversations,
-                                lambda p, f: {"flightCode": "prueba01"}, RequestTranslator, 6, 0.65)
+                                lambda p, f: "prueba01", RequestTranslator, 6, 0.65)
     events = list(service.converse(1, "prueba01", question, 7, language))
     return dict(events)["result"], [n for n, _ in events], conversations
 
@@ -195,7 +195,7 @@ def test_the_figures_of_the_question_are_not_evidence():
     assert Decimal(500) not in allowed
 
 
-# --- progress of the indexing --------------------------------------------------------------
+# progress of the indexing
 class TestIndexingProgress:
     @staticmethod
     def _index(monkeypatch, of_documents):

@@ -86,7 +86,7 @@ class SecurityHeaders:
             return
 
         path: str = scope.get("path", "")
-        docs = path.startswith(("/docs", "/redoc"))
+        docs = path.startswith("/docs")
         csp = (DOCS_CSP if docs else API_CSP).encode()
 
         async def send_with_headers(message: Message) -> None:
@@ -209,7 +209,7 @@ class UploadLimit:
         elif is_upload:
             await self._admit(scope, receive, send, limit)
         else:
-            await self.app(scope, receive, send)
+            await self._receive_up_to(limit, scope, receive, send)
 
     async def _admit(self, scope: Scope, receive: Receive, send: Send, limit: int) -> None:
         """An upload goes on if its client has quota left and there is a free slot."""

@@ -1,8 +1,6 @@
 """Reader of `datos_vuelo.json`, the flight data that Telepalma exports for the geoportal.
 
-The contract is written by `telepalma/modules/export/flight_data.py`: an incompatible change
-raises its `version`. Everything is checked before accepting the file; nothing is corrected
-or filled in.
+Contract: `telepalma/modules/export/flight_data.py`. Incompatible changes raise `version`.
 """
 
 from __future__ import annotations

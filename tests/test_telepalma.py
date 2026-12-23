@@ -31,7 +31,7 @@ def _rejection(data) -> ReportRejected:
     return error.value
 
 
-# --- the real report -----------------------------------------------------------------------
+# the real report
 def test_the_real_report_is_read_exactly(report):
     assert report.format_version == "telepalma-2"
     assert (report.flight_code, report.zone, report.version) == ("prueba-z1-v1", "z1", "v1")
@@ -48,7 +48,7 @@ def test_the_published_data_has_no_local_paths(report):
     assert "Users" not in text and ":\\" not in text and ":/" not in text
 
 
-# --- what is not accepted --------------------------------------------------------------------
+# what is not accepted
 def _set(path: str, value):
     def change(d):
         *parents, last = path.split(".")
@@ -115,7 +115,7 @@ def test_a_byte_order_mark_does_not_matter(report):
     assert _read(b"\xef\xbb\xbf" + REPORT.read_bytes()) == report
 
 
-# --- report against KML -------------------------------------------------------------------------
+# report against KML
 COUNTED = {"huasai": 41, "ungurahui": 38, "aguaje": 11}
 
 
@@ -139,7 +139,7 @@ def test_a_kml_of_another_flight_is_warned():
     assert m.params["layer"] == "Huasaí: 40, Ungurahui: 0, Aguaje: 11"
 
 
-# --- what the chat finds ---------------------------------------------------------------------
+# what the chat finds
 def test_the_inventory_is_one_fragment(fragments):
     inventory = next(f for f in fragments if f.title == "Inventario de palmeras por especie")
     assert "Huasaí (Euterpe precatoria): 41 palmeras; Ungurahui (Oenocarpus bataua): 38 palmeras; " \

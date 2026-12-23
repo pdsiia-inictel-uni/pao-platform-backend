@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     app_admin_first_names: str = "Administrador"
     app_admin_last_names: str = "del geoportal"
     app_session_hours: int = Field(default=12, ge=1, le=720)
-    # True in production (HTTPS): the cookie never travels over plain HTTP.
+    # Must be true over HTTPS.
     app_session_cookie_secure: bool = False
     app_login_max_failures: int = Field(default=5, ge=1)
     app_login_lockout_minutes: int = Field(default=15, ge=1)
@@ -73,6 +73,15 @@ class Settings(BaseSettings):
         if self.served_over_https and not self.app_session_cookie_secure:
             raise ValueError("the geoportal is served over HTTPS (APP_CORS_ALLOWED_ORIGINS): "
                              "set APP_SESSION_COOKIE_SECURE=true")
+        return self
+
+    @model_validator(mode="after")
+    def _no_placeholders_in_production(self) -> Settings:
+        secrets = {"DATABASE_URL": self.database_url, "APP_ADMIN_EMAIL": self.app_admin_email,
+                   "APP_ADMIN_PASSWORD": self.app_admin_password}
+        pending = [name for name, value in secrets.items() if "CHANGE_ME" in (value or "")]
+        if self.served_over_https and pending:
+            raise ValueError(f"replace CHANGE_ME in {', '.join(pending)}")
         return self
 
     @property

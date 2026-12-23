@@ -13,7 +13,7 @@ ABSOLUTE RULES:
 6. If the question takes for granted a figure that the fragments contradict, do not repeat that figure: say that the report gives another one and write the figure of the report.
 7. Answer in {language}, in 1 to 4 sentences, without preambles or farewells."""
 
-#: Short on purpose: with a small model, asking for a list of facts or quotes judges worse.
+#: Short on purpose: small models judge better.
 JUDGE = """You check an assistant. You receive the FRAGMENTS of a report (in Spanish), a QUESTION and an ANSWER. Is everything the ANSWER says stated in the FRAGMENTS? Explain briefly in «reason», then answer «stated» true or false.
 - Rewording, translating, comparing or ordering what the fragments say counts as stated.
 - Opinions and general knowledge that the fragments do not state do not count.

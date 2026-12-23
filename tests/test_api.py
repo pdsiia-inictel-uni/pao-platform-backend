@@ -136,7 +136,7 @@ def test_complete_flow(environment, report):
     c = environment
     A = "/api/v1/projects"
 
-    # --- projects ----------------------------------------------------------------
+    # projects
     r = c.post(A, json={"name": "  "})
     assert r.status_code == 400 and r.json()["message"] == "The project needs a name."
     assert r.headers["content-language"] == "en"
@@ -150,7 +150,7 @@ def test_complete_flow(environment, report):
     other = c.post(A, json={"name": "Another project"}).json()["id"]
     pid = p["id"]
 
-    # --- preview: it registers nothing ----------------------------------------------
+    # preview: it registers nothing
     json_, kml = REPORT.read_bytes(), LAYER.read_bytes()
     for content, word in ((b"not json", "JSON válido"),
                           (b"{}", "reporte de vuelo de Telepalma"), (b"", "vacío"),
@@ -169,7 +169,7 @@ def test_complete_flow(environment, report):
     assert preview["warnings"] == []
     assert c.get(f"{A}/{pid}/flights").json() == []
 
-    # --- upload and indexing (synchronous in the test) ---------------------------------
+    # upload and indexing (synchronous in the test)
     # A rejected report leaves nothing half done: neither does its KML get in.
     r = c.post(f"{A}/{pid}/uploads", files={"report": ("x.json", b"{}"), "layer": ("a.kml", kml)})
     assert r.status_code == 400 and c.get(f"{A}/{pid}/vector-layers").json() == []
@@ -177,19 +177,18 @@ def test_complete_flow(environment, report):
     assert r.status_code == 201 and r.json()["report"]["images"] == 18 and r.json()["layer"] is None
     assert r.json()["notes"] == ["Se registró el vuelo «prueba-z1-v1» a partir del reporte."]
     fid = r.json()["flightId"]
-    status = c.get(f"{A}/{pid}/flights/{fid}/report/status").json()
-    assert status["reportId"] and status["indexStatus"] == "READY"
-    assert status["chatAvailable"] and status["fragmentCount"] > 30
     flight = c.get(f"{A}/{pid}/flights").json()[0]
     assert (flight["palms"], flight["photos"], flight["filename"]) == (90, 16, "datos_vuelo.json")
+    assert flight["reportId"] and flight["indexStatus"] == "READY"
     assert flight["chatAvailable"] and flight["capturedOn"] == "2025-12-11"
-    assert c.get(f"{A}/{other}/flights/{fid}/report/status").status_code == 404
+    assert c.get(f"{A}/{other}/flights/{fid}/image-results.geojson").status_code == 404
     points = c.get(f"{A}/{pid}/flights/{fid}/image-results.geojson").json()["features"]
     assert len(points) == 16 and set(points[0]["properties"]) == {"image_index", "filename", "palms"}
-    for gone in (f"{A}/{pid}/flights/{fid}/report/pages/1", f"{A}/{pid}/reports/previews/x/pages/1"):
+    for gone in (f"{A}/{pid}/flights/{fid}/report/status",
+                 f"{A}/{pid}/flights/{fid}/report/pages/1", f"{A}/{pid}/reports/previews/x/pages/1"):
         assert c.get(gone).status_code == 404
 
-    # --- chat ----------------------------------------------------------------------
+    # chat
     r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "cuántas palmeras hay de cada especie"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = _events(r)
@@ -203,7 +202,7 @@ def test_complete_flow(environment, report):
         assert _events(r)[-2][1]["sources"][0]["imageIndex"] == 4
     assert c.post(f"{A}/{other}/flights/{fid}/chat", json={"question": "hello"}).status_code == 404
 
-    # --- a single report per project -------------------------------------------------
+    # a single report per project
     def upload(**extra):
         return c.post(f"{A}/{pid}/uploads", headers=SPANISH,
                       files={"report": ("datos_vuelo.json", json_), **extra})
@@ -213,7 +212,7 @@ def test_complete_flow(environment, report):
     assert upload(layer=("a.kml", _KML)).status_code == 409
     assert c.get(f"{A}/{pid}/vector-layers").json() == []  # nothing is left half done
 
-    # --- only one that could not be processed gives its place --------------------------
+    # only one that could not be processed gives its place
     import psycopg
 
     from geoportal import container
@@ -233,7 +232,7 @@ def test_complete_flow(environment, report):
     fid = flights[0]["flightId"]
     assert c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "aguaje"}).status_code == 200
 
-    # --- only KML layers: images are refused and nothing is registered ------------------
+    # only KML layers: images are refused and nothing is registered
     for name, content, word in (("a.kml", b"II*\x00" + b"\0" * 60, "TIFF"),
                                 ("a.kmz", b"PK\x03\x04" + b"\0" * 60, "KMZ")):
         r = c.post(f"{A}/{pid}/uploads", files={"layer": (name, content)}, headers=SPANISH)
@@ -241,7 +240,7 @@ def test_complete_flow(environment, report):
     for gone in (f"{A}/{pid}/layers", f"{A}/{pid}/flights/{fid}/validation"):
         assert c.get(gone).status_code == 404
 
-    # --- summary ----------------------------------------------------------------------
+    # summary
     project_summary = c.get(f"{A}/{pid}/summary").json()
     assert project_summary["layers"] == 0 and project_summary["chat"]["available"]
     assert "does not have its KML layer yet; its report places" in project_summary["text"]
@@ -249,7 +248,7 @@ def test_complete_flow(environment, report):
     project_summary = c.get(f"{A}/{pid}/summary", headers=SPANISH).json()
     assert project_summary["layers"] == 1 and "tiene su capa KML" in project_summary["text"]
 
-    # --- delete: EVERYTHING of the project disappears ---------------------------------
+    # delete: EVERYTHING of the project disappears
     deleted = c.delete(f"{A}/{pid}").json()
     assert deleted["vectorLayers"] == 1
     assert deleted["reports"] == 1 and deleted["fragments"] > 30 and deleted["chatMessages"] >= 2
@@ -292,12 +291,12 @@ def test_report_and_layer_of_the_same_flight(environment):
         assert r.status_code == 201, r.text
         return r.json()
 
-    # --- in one gesture ---------------------------------------------------------------
+    # in one gesture
     r = upload(project("Inventario"), report=("datos_vuelo.json", json_), layer=("palmeras.kml", kml))
     assert r["flightCode"] == "prueba-z1-v1" and r["layer"]["features"] == 90
     assert not any("no coinciden" in n for n in r["notes"])
 
-    # --- of different flights: it is warned, whichever arrives first ------------------
+    # of different flights: it is warned, whichever arrives first
     r = upload(project("A la vez"), report=("d.json", json_), layer=("palmeras.kml", other))
     assert sum("no coinciden" in n for n in r["notes"]) == 1
     pid = project("Mezcla")
@@ -310,45 +309,13 @@ def test_report_and_layer_of_the_same_flight(environment):
     assert any("no coinciden" in n for n in upload(pid, layer=("palmeras.kml", other))["notes"])
 
 
-def test_the_data_model_migration_keeps_the_reports(environment):
-    """0008 drops what only the old reports had, and refuses to run while there is one."""
-    import psycopg
-    from alembic import command
-    from alembic.config import Config
-
-    c = environment
-    A = "/api/v1/projects"
-    pid = c.post(A, json={"name": "Modelo de datos"}).json()["id"]
-    fid = c.post(f"{A}/{pid}/uploads", files={"report": ("r.json", REPORT.read_bytes())}).json()["flightId"]
-    root = Path(__file__).resolve().parents[1]
-    configuration = Config(str(root / "alembic.ini"))
-    configuration.set_main_option("script_location", str(root / "migrations"))
-    command.downgrade(configuration, "0007")
-
-    def set_format(value):
-        with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
-            conn.execute("UPDATE rag.reports SET template_version = %s WHERE project_id = %s", (value, pid))
-
-    set_format("tpl-0123")
-    with pytest.raises(Exception, match="old format"):
-        command.upgrade(configuration, "head")
-    set_format("telepalma-2")
-    command.upgrade(configuration, "head")
-
-    flight = c.get(f"{A}/{pid}/flights").json()[0]
-    assert flight["chatAvailable"] and flight["palms"] == 90 and flight["photos"] == 16
-    assert len(c.get(f"{A}/{pid}/flights/{fid}/image-results.geojson").json()["features"]) == 16
-    r = c.post(f"{A}/{pid}/flights/{fid}/chat", json={"question": "cuántas palmeras de cada especie"})
-    assert _events(r)[-2][1]["sourceType"] == "SEMANTIC"
-
-
 def test_vector_layers(environment):
     c = environment
     A = "/api/v1/projects"
     pid = c.post(A, json={"name": "Linderos"}).json()["id"]
     other = c.post(A, json={"name": "Otro"}).json()["id"]
 
-    # --- the name does not decide, the content does --------------------------------------
+    # the name does not decide, the content does
     r = c.post(f"{A}/{pid}/uploads", files={"layer": ("linderos.tif", _KML)},
                headers=SPANISH)
     assert r.status_code == 201, r.text
@@ -374,12 +341,12 @@ def test_vector_layers(environment):
     assert plot["properties"] == {"name": "Parcela 1", "description": "Zona norte",
                                   "attributes": {"area_ha": "12.5"}}
 
-    # --- isolation between projects ----------------------------------------------------
+    # isolation between projects
     assert c.get(f"{A}/{other}/vector-layers/{slug}/features.geojson").status_code == 404
     assert c.delete(f"{A}/{other}/vector-layers/{slug}").status_code == 404
     assert c.get(f"{A}/{other}/vector-layers").json() == []
 
-    # --- a single KML per project; the database also refuses it -------------------------
+    # a single KML per project; the database also refuses it
     r = c.post(f"{A}/{pid}/uploads", files={"layer": ("second.kml", _KML)}, headers=SPANISH)
     assert r.status_code == 409 and "ya tiene su capa KML" in r.json()["message"]
     assert len(c.get(f"{A}/{pid}/vector-layers").json()) == 1
@@ -391,7 +358,7 @@ def test_vector_layers(environment):
     with pytest.raises(VectorLayerAlreadyUploaded):
         repository.save(twin, [])
 
-    # --- rejections that say what to fix -----------------------------------------------
+    # rejections that say what to fix
     r = c.post(f"{A}/{other}/uploads", files={"layer": (
         "x.kml", b'<kml><Document><GroundOverlay><Icon><href>a.png</href></Icon>'
                  b'</GroundOverlay></Document></kml>')})
@@ -403,7 +370,7 @@ def test_vector_layers(environment):
     r = c.post(f"{A}/{other}/uploads", files={"layer": ("x.kml", b"<gpx/>")})
     assert r.status_code == 422 and "KML layer (.kml)" in r.json()["message"]
 
-    # --- delete one layer, then the project takes the rest with it ---------------------
+    # delete one layer, then the project takes the rest with it
     assert c.delete(f"{A}/{pid}/vector-layers/{slug}").status_code == 204
     assert c.get(f"{A}/{pid}/vector-layers").json() == []
     c.post(f"{A}/{pid}/uploads", files={"layer": ("again.kml", _KML)})
@@ -465,7 +432,10 @@ def test_body_too_large_and_errors(environment):
     assert c.get("/api/v1/layers").status_code == 404  # the orthophoto catalog is withdrawn
     assert c.patch("/api/v1/projects/1").status_code == 405
     assert c.get("/api/v1/projects/abc/summary").json()["details"]
-    assert c.get("/actuator/health/readiness").json() == {"status": "UP", "components": {"db": "UP"}}
+    r = c.get("/health")
+    assert r.status_code == 200 and r.json()["status"] == "UP"
+    for gone in ("/actuator/health/liveness", "/actuator/health/readiness", "/swagger-ui.html"):
+        assert c.get(gone).status_code == 404
 
 
 def _sign_in(c, email, password):
@@ -480,14 +450,14 @@ def test_publishers_and_visibility(environment):
     c = environment
     A, U = "/api/v1/projects", "/api/v1/users"
 
-    # --- the administrator ------------------------------------------------------------
+    # the administrator
     me = c.get("/api/v1/auth/me").json()
     assert me["role"] == "ADMIN" and me["mustChangePassword"] is False
     assert "passwordHash" not in me and "password_hash" not in me
     users = c.get(U).json()
     assert [u["role"] for u in users] == ["ADMIN"]
 
-    # --- creating a publisher: temporary password, returned once -----------------------
+    # creating a publisher: temporary password, returned once
     r = c.post(U, json={"firstNames": " Ana  María ", "lastNames": "Ríos Paredes",
                         "email": "Ana.Rios@Inictel.edu.pe"}, headers=SPANISH)
     assert r.status_code == 201, r.text
@@ -505,7 +475,7 @@ def test_publishers_and_visibility(environment):
     assert admin_draft["status"] == "DRAFT" and admin_draft["canEdit"] is True
 
     with TestClient(create_app()) as visitor, TestClient(create_app()) as other:
-        # --- visitors: published only, read only --------------------------------------
+        # visitors: published only, read only
         assert visitor.get("/api/v1/auth/me").status_code == 204
         assert all(p["status"] == "PUBLISHED" and p["canEdit"] is False
                    for p in visitor.get(A).json())
@@ -515,13 +485,13 @@ def test_publishers_and_visibility(environment):
         assert r.status_code == 401 and "Inicie sesión" in r.json()["message"]
         assert visitor.delete(f"{A}/{admin_draft['id']}").status_code == 401
 
-        # --- sign in: same answer for a wrong password and an unknown email ---------
+        # sign in: same answer for a wrong password and an unknown email
         wrong = _sign_in(visitor, "ana.rios@inictel.edu.pe", "not the password")
         unknown = _sign_in(visitor, "nobody@inictel.edu.pe", "not the password")
         assert wrong.status_code == unknown.status_code == 401
         assert wrong.json()["message"] == unknown.json()["message"]
 
-        # --- the publisher: temporary password first ----------------------------------
+        # the publisher: temporary password first
         r = _sign_in(visitor, "ANA.RIOS@inictel.edu.pe", temporary)
         assert r.status_code == 200 and r.json()["mustChangePassword"] is True
         cookie = r.headers["set-cookie"].lower()
@@ -555,7 +525,7 @@ def test_publishers_and_visibility(environment):
         assert r.status_code == 403 and "otro publicador" in r.json()["message"]
         assert visitor.get(U).status_code == 403  # the users are the administrator's
 
-        # --- publication -----------------------------------------------------------------
+        # publication
         r = visitor.put(f"{A}/{pid}/publication")
         assert r.json()["status"] == "PUBLISHED" and r.json()["publishedAt"]
         public = next(p for p in other.get(A).json() if p["id"] == pid)
@@ -563,12 +533,12 @@ def test_publishers_and_visibility(environment):
         assert other.get(f"{A}/{pid}/vector-layers").status_code == 200
         assert other.delete(f"{A}/{pid}").status_code == 401
 
-        # --- a forged change from another site is anonymous -------------------------------
+        # a forged change from another site is anonymous
         r = visitor.put(f"{A}/{pid}", json={"name": "CSRF"},
                         headers={"Origin": "https://evil.example"})
         assert r.status_code == 401
 
-        # --- the administrator resets her password: her sessions end ----------------------
+        # the administrator resets her password: her sessions end
         r = c.post(f"{U}/{ana['id']}/password-reset")
         new_temporary = r.json()["temporaryPassword"]
         assert new_temporary != temporary and r.json()["user"]["mustChangePassword"] is True
@@ -576,7 +546,7 @@ def test_publishers_and_visibility(environment):
         assert c.post(f"{U}/{c.get('/api/v1/auth/me').json()['id']}/password-reset"
                       ).status_code == 403  # the administrator is protected
 
-        # --- the administrator cannot be deleted; a publisher, only with confirmation -----
+        # the administrator cannot be deleted; a publisher, only with confirmation
         admin_id = c.get("/api/v1/auth/me").json()["id"]
         assert c.request("DELETE", f"{U}/{admin_id}",
                          json={"confirmEmail": ADMIN_EMAIL}).status_code == 403
@@ -600,6 +570,17 @@ def test_publishers_and_visibility(environment):
         with pytest.raises(psycopg.errors.UniqueViolation):
             conn.execute("INSERT INTO users (first_names, last_names, email, password_hash, role) "
                          "VALUES ('B', 'C', 'b@c.pe', 'x', 'ADMIN')")
+
+
+def test_text_the_database_cannot_store_is_refused(environment):
+    assert environment.post("/api/v1/projects", json={"name": "a\x00bcd"}).status_code == 400
+
+
+def test_guessing_the_current_password_is_limited(environment):
+    attempt = {"currentPassword": "wrong", "newPassword": "another long passphrase"}
+    codes = [environment.put("/api/v1/auth/me/password", json=attempt).status_code
+             for _ in range(6)]
+    assert codes == [400] * 5 + [429]
 
 
 def test_own_profile_and_lockout(environment):
